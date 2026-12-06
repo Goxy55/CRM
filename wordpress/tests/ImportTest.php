@@ -146,7 +146,7 @@ final class ImportTest extends TestCase
     public function test_uvoz_trazi_dozvolu_za_unos_i_ispravno_mapiranje(): void
     {
         $mapping = suggest_mapping(explode(';', self::HEADER));
-        $read_only = member(['can_create' => 0]);
+        $read_only = portal_user(create_client(admin(), person()));
         $this->assertSame('forbidden', outcome(fn() => preview_import($read_only, $mapping, $this->parsed())));
         $this->assertSame('forbidden', outcome(fn() => commit_import($read_only, $mapping, $this->parsed(), false)));
         $this->assertSame('invalid', outcome(fn() => preview_import(admin(), ['phone' => 7], $this->parsed())));

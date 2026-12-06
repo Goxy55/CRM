@@ -29,26 +29,6 @@
     update();
   });
 
-  // Uloga administratora podrazumeva pregled, unos, izmenu i izvoz.
-  $$("[data-access]").forEach((box) => {
-    const role = box.querySelector("[data-role]");
-    const update = () => {
-      $$("[data-implied]", box).forEach((cb) => {
-        if (role.value === "admin") {
-          if (cb.dataset.before === undefined) cb.dataset.before = String(cb.checked);
-          cb.checked = true;
-          cb.disabled = true;
-        } else if (cb.disabled) {
-          cb.disabled = false;
-          cb.checked = cb.dataset.before === "true";
-          delete cb.dataset.before;
-        }
-      });
-    };
-    role.addEventListener("change", update);
-    update();
-  });
-
   // Potvrde rizičnih radnji.
   document.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-confirm]");

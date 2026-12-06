@@ -1,13 +1,13 @@
 <?php
 /**
- * Osam izveštaja nad evidencijom klijenata i saradnji, sa filterima.
+ * Izveštaji nad evidencijom klijenata i projekata, sa filterima.
  */
 
 namespace CrmPlatforma;
 
 defined('ABSPATH') || exit;
 
-const REPORT_KEYS = ['total', 'by_municipality', 'by_activity', 'by_production', 'active_clients', 'by_service', 'new_by_month', 'by_responsible'];
+const REPORT_KEYS = ['total', 'by_municipality', 'by_activity', 'by_production', 'active_clients', 'by_service', 'new_by_month', 'by_responsible', 'revenue'];
 
 /** @return array<string,string> */
 function report_titles(): array
@@ -21,6 +21,7 @@ function report_titles(): array
         'by_service' => __('Klijenti po vrstama usluga', 'crm-platforma'),
         'new_by_month' => __('Novi klijenti po mesecima', 'crm-platforma'),
         'by_responsible' => __('Klijenti po odgovornoj osobi', 'crm-platforma'),
+        'revenue' => __('Prihodi po odgovornoj osobi', 'crm-platforma'),
     ];
 }
 
@@ -59,8 +60,8 @@ function report_filters(array $in): array
  */
 function scoped(array $f): array
 {
-    $sql = '(SELECT c.*, COALESCE(c.first_contact_date, DATE(c.created_at)) AS ref_date FROM ' . table('clients') . ' c WHERE 1 = 1';
-    $params = [];
+    [$scope, $params] = $f['scope'];
+    $sql = '(SELECT c.*, COALESCE(c.first_contact_date, DATE(c.created_at)) AS ref_date FROM ' . table('clients') . " c WHERE $scope";
     if ($f['status'] !== '') {
         $sql .= ' AND c.status = ?';
         $params[] = $f['status'];
@@ -75,11 +76,11 @@ function scoped(array $f): array
         $sql .= ' AND c.responsible_user_id = ?';
         $params[] = $f['responsible_user_id'];
     }
-    if ($f['from'] !== '') {
+    if ($f['from'] !== '' && empty($f['period_on_projects'])) {
         $sql .= ' AND COALESCE(c.first_contact_date, DATE(c.created_at)) >= ?';
         $params[] = $f['from'];
     }
-    if ($f['to'] !== '') {
+    if ($f['to'] !== '' && empty($f['period_on_projects'])) {
         $sql .= ' AND COALESCE(c.first_contact_date, DATE(c.created_at)) <= ?';
         $params[] = $f['to'];
     }
@@ -115,6 +116,9 @@ function run_report(Ctx $ctx, string $key, array $in = []): array
     if ($key === 'active_clients') {
         $f['status'] = 'active';
     }
+    // Korisnik vidi izveštaje samo za svoje klijente.
+    $f['scope'] = client_scope($ctx);
+    $f['period_on_projects'] = $key === 'revenue';
     $count = ['key' => 'clients', 'label' => __('Broj klijenata', 'crm-platforma'), 'numeric' => true];
     $named = static fn(string $label) => [['key' => 'label', 'label' => $label], $count];
     $all = distinct_clients($f);
@@ -144,13 +148,13 @@ function run_report(Ctx $ctx, string $key, array $in = []): array
         case 'by_service':
             [$from, $params] = scoped($f);
             $join = 'JOIN ' . table('collaborations') . " k ON k.client_id = s.id AND k.status <> 'cancelled'";
-            $report['columns'] = [...$named(__('Usluga', 'crm-platforma')), ['key' => 'collaborations', 'label' => __('Broj saradnji', 'crm-platforma'), 'numeric' => true]];
+            $report['columns'] = [...$named(__('Usluga', 'crm-platforma')), ['key' => 'collaborations', 'label' => __('Broj projekata', 'crm-platforma'), 'numeric' => true]];
             $report['rows'] = array_map(static fn($r) => ['label' => $r['label'], 'clients' => (int) $r['clients'], 'collaborations' => (int) $r['collaborations']],
                 rows("SELECT sv.name AS label, COUNT(DISTINCT s.id) AS clients, COUNT(k.id) AS collaborations FROM $from $join
                       JOIN " . table('services') . ' sv ON sv.id = k.service_id GROUP BY sv.id, sv.name ORDER BY clients DESC, label', $params));
-            $report['total'] = ['label' => __('Jedinstvenih klijenata sa saradnjom', 'crm-platforma'), 'clients' => distinct_clients($f, $join),
+            $report['total'] = ['label' => __('Jedinstvenih klijenata sa projektom', 'crm-platforma'), 'clients' => distinct_clients($f, $join),
                 'collaborations' => array_sum(array_column($report['rows'], 'collaborations'))];
-            $report['note'] = __('Otkazane saradnje se ne računaju. Klijent sa više usluga prikazan je u svakoj od njih.', 'crm-platforma');
+            $report['note'] = __('Otkazani projekti se ne računaju. Klijent sa više usluga prikazan je u svakoj od njih.', 'crm-platforma');
             break;
         case 'new_by_month':
             $report['columns'] = $named(__('Mesec', 'crm-platforma'));
@@ -165,6 +169,42 @@ function run_report(Ctx $ctx, string $key, array $in = []): array
             }
             usort($rows, static fn($a, $b) => [$b['clients'], $a['label']] <=> [$a['clients'], $b['label']]);
             $report['rows'] = $rows;
+            break;
+        case 'revenue':
+            [$from, $params] = scoped($f);
+            $period = '';
+            if ($f['from'] !== '') {
+                $period .= ' AND COALESCE(k.start_date, DATE(k.created_at)) >= ?';
+                $params[] = $f['from'];
+            }
+            if ($f['to'] !== '') {
+                $period .= ' AND COALESCE(k.start_date, DATE(k.created_at)) <= ?';
+                $params[] = $f['to'];
+            }
+            $report['chart'] = false;
+            $report['columns'] = [
+                ['key' => 'label', 'label' => __('Odgovorna osoba', 'crm-platforma')], ['key' => 'currency', 'label' => __('Valuta', 'crm-platforma')],
+                ['key' => 'active_count', 'label' => __('Aktivni projekti', 'crm-platforma'), 'numeric' => true],
+                ['key' => 'active_value', 'label' => __('Ugovoreno (aktivni)', 'crm-platforma'), 'numeric' => true],
+                ['key' => 'done_count', 'label' => __('Završeni projekti', 'crm-platforma'), 'numeric' => true],
+                ['key' => 'done_value', 'label' => __('Ugovoreno (završeni)', 'crm-platforma'), 'numeric' => true],
+            ];
+            $rows = rows("SELECT COALESCE(k.responsible_user_id, s.responsible_user_id) AS person, k.currency,
+                    SUM(k.status IN ('contracted', 'in_progress')) AS active_count,
+                    SUM(CASE WHEN k.status IN ('contracted', 'in_progress') THEN k.contract_value END) AS active_value,
+                    SUM(k.status = 'completed') AS done_count,
+                    SUM(CASE WHEN k.status = 'completed' THEN k.contract_value END) AS done_value
+                FROM $from JOIN " . table('collaborations') . " k ON k.client_id = s.id
+                WHERE k.status IN ('contracted', 'in_progress', 'completed') $period
+                GROUP BY person, k.currency", $params);
+            $report['rows'] = array_map(static fn($r) => [
+                'label' => $r['person'] ? user_name((int) $r['person']) : __('Nije dodeljeno', 'crm-platforma'), 'currency' => $r['currency'],
+                'active_count' => (int) $r['active_count'], 'active_value' => format_amount($r['active_value']),
+                'done_count' => (int) $r['done_count'], 'done_value' => format_amount($r['done_value']),
+            ], $rows);
+            usort($report['rows'], static fn($a, $b) => [$a['label'], $a['currency']] <=> [$b['label'], $b['currency']]);
+            $report['total'] = null;
+            $report['note'] = __('Prihod je zbir ugovorenih vrednosti projekata (bez fakturisanja i naplate), po valuti. Period se odnosi na datum početka projekta. Odgovorna osoba je osoba odgovorna za projekat, a ako nije određena, vlasnik klijenta.', 'crm-platforma');
             break;
         case 'active_clients':
             [$from, $params] = scoped($f);

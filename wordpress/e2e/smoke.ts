@@ -80,7 +80,7 @@ async function main() {
     await login(page, "wpadmin@example.test", ADMIN_PASSWORD);
     await page.getByRole("heading", { name: "Početna" }).waitFor();
     await page.getByText("Još nema klijenata").waitFor();
-    ok("administrator sajta koji je aktivirao plugin ulazi kao administrator CRM-a");
+    ok("administrator sajta je automatski master CRM-a");
 
     // --- Katalog usluga
     await page.goto(crm("administracija") + "?tab=usluge");
@@ -146,23 +146,23 @@ async function main() {
     await page.getByRole("link", { name: "Aktivnosti" }).click();
     await page.getByText("Izmenjeni podaci klijenta: opština").waitFor();
     await page.getByText("Status klijenta: Potencijalni → Kontaktiran").waitFor();
-    await page.getByRole("link", { name: "Dokumentacija" }).click();
-    await page.getByText("Dokumentacija je planirana za narednu fazu").waitFor();
-    assert.equal(await page.locator("input[type=file]").count(), 0);
     ok("gazdinstvo sa više proizvodnji, izmena, brza promena statusa i istorija aktivnosti");
 
-    // --- Saradnje
-    await page.goto(mlinUrl + "?tab=saradnje");
-    await page.getByRole("link", { name: "+ Nova saradnja" }).click();
+    // --- Projekti (ranije „saradnje“; stare adrese se preusmeravaju)
+    await page.goto(crm("saradnje"));
+    await page.waitForURL(/\/crm\/projekti\/$/);
+    await page.goto(mlinUrl + "?tab=projekti");
+    await page.getByRole("link", { name: "+ Novi projekat" }).click();
     assert.equal(await page.getByLabel("Vrsta usluge").locator("option", { hasText: "IPARD" }).count(), 0);
     await page.getByLabel("Vrsta usluge").selectOption({ label: "Knjigovodstvo" });
-    await page.getByLabel("Naziv saradnje").fill("Knjigovodstvo 2026");
-    await page.getByLabel("Status saradnje").selectOption("in_progress");
+    await page.getByLabel("Naziv projekta").fill("Knjigovodstvo 2026");
+    await page.getByLabel("Status projekta").selectOption("in_progress");
     await page.getByLabel("Ugovorena vrednost").fill("360000,50");
+    await page.getByLabel("Napomena").fill("Interna napomena o ceni");
     await page.getByRole("button", { name: "Sačuvaj" }).click();
-    await page.waitForURL(/tab=saradnje/);
+    await page.waitForURL(/tab=projekti/);
     await page.getByText("360.000,50 RSD").waitFor();
-    ok("saradnja vezana za klijenta i aktivnu uslugu, sa tačnim iznosom");
+    ok("projekat vezan za klijenta i aktivnu uslugu, sa tačnim iznosom");
 
     // --- Početna i pretraga
     await page.goto(crm());
@@ -170,7 +170,8 @@ async function main() {
     assert.equal(await kpi("Ukupno klijenata"), "3");
     assert.equal(await kpi("Aktivni klijenti"), "1");
     assert.equal(await kpi("Novi klijenti ovog meseca"), "3");
-    assert.equal(await kpi("Aktivne saradnje"), "1");
+    assert.equal(await kpi("Aktivni projekti"), "1");
+    await page.locator("[data-revenue]", { hasText: "360.000,50 RSD" }).waitFor();
     await page.screenshot({ path: path.join(screens, "wp-pocetna-desktop.png") });
     await page.getByLabel("Pretraga klijenata").fill("900000017");
     await page.getByRole("button", { name: "Pretraži" }).click();
@@ -215,43 +216,48 @@ async function main() {
     await page.getByText("Uvoz klijenata: uvezeno 2, odbijeno 2").waitFor();
     ok("izveštaj sa grafikonom, izvoz u Excel i PDF, trag u evidenciji");
 
-    // --- Pozivnica za korisnika samo sa pregledom
+    // --- Pozivnica za korisnika (vidi samo svoje klijente)
     await page.goto(crm("administracija"));
     await page.locator("#invite-first").fill("Vera");
-    await page.locator("#invite-last").fill("Pregledić");
-    await page.locator("#invite-email").fill("pregled@e2e.test");
-    await page.locator("#invite-can_create").uncheck();
-    await page.locator("#invite-can_edit").uncheck();
+    await page.locator("#invite-last").fill("Korisnić");
+    await page.locator("#invite-email").fill("korisnik@e2e.test");
+    await page.locator("#invite-role").selectOption("user");
     await page.getByRole("button", { name: "Pošalji pozivnicu" }).click();
     const inviteLink = (await page.locator("[data-invite-link]").textContent())!.trim();
     const mail = readdirSync(mailDir).map((f) => JSON.parse(readFileSync(path.join(mailDir, f), "utf8")));
-    assert.ok(mail.some((m) => m.to === "pregled@e2e.test" && m.message.includes(inviteLink)));
-    const viewerContext = await browser.newContext({ viewport: { width: 1360, height: 900 } });
-    const viewer = await viewerContext.newPage();
-    viewer.on("dialog", (d) => d.accept());
-    await viewer.goto(inviteLink);
-    await viewer.getByLabel("Nova lozinka").fill(PASSWORD);
-    await viewer.getByLabel("Ponovite lozinku").fill(PASSWORD);
-    await viewer.getByRole("button", { name: "Aktiviraj nalog" }).click();
-    await viewer.getByText("Nalog je aktiviran").waitFor();
-    await viewer.goto(inviteLink);
-    await viewer.getByText("Pozivnica nije važeća").waitFor();
-    await login(viewer, "pregled@e2e.test");
-    assert.equal(await viewer.getByRole("link", { name: "Administracija" }).count(), 0);
-    assert.equal(await viewer.getByRole("link", { name: /Novi klijent/ }).count(), 0);
-    await viewer.goto(crm("administracija"));
-    await viewer.getByText("Ova radnja je dostupna samo administratoru.").waitFor();
-    await viewer.goto(crm("klijenti/novi"));
-    await viewer.getByText("Nemate dozvolu za unos podataka.").waitFor();
-    await viewer.goto(mlinUrl);
-    await viewer.getByRole("heading", { name: "E2E Mlin d.o.o." }).waitFor();
-    assert.equal(await viewer.getByRole("link", { name: "Izmeni" }).count(), 0);
-    await viewer.goto(crm("izvestaji"));
-    assert.equal(await viewer.getByRole("link", { name: "Excel", exact: true }).count(), 0);
-    await viewer.goto(`${BASE}/wp-admin/`);
-    assert.match(viewer.url(), /\/crm\/$/);
-    await viewerContext.close();
-    ok("pozivnica emailom; korisnik samo sa pregledom ne unosi, ne menja, ne izvozi i ne ulazi u WordPress administraciju");
+    assert.ok(mail.some((m) => m.to === "korisnik@e2e.test" && m.message.includes(inviteLink)));
+    const veraContext = await browser.newContext({ viewport: { width: 1360, height: 900 } });
+    const vera = await veraContext.newPage();
+    vera.on("dialog", (d) => d.accept());
+    await vera.goto(inviteLink);
+    await vera.getByLabel("Nova lozinka").fill(PASSWORD);
+    await vera.getByLabel("Ponovite lozinku").fill(PASSWORD);
+    await vera.getByRole("button", { name: "Aktiviraj nalog" }).click();
+    await vera.getByText("Nalog je aktiviran").waitFor();
+    await vera.goto(inviteLink);
+    await vera.getByText("Pozivnica nije važeća").waitFor();
+    await login(vera, "korisnik@e2e.test");
+    assert.equal(await vera.getByRole("link", { name: /Administracija/ }).count(), 0);
+    assert.equal(await vera.getByRole("link", { name: "Tim" }).count(), 0);
+    await vera.goto(crm("klijenti"));
+    await vera.getByText("Još nema klijenata").waitFor();
+    const hidden = await vera.goto(mlinUrl);
+    assert.equal(hidden!.status(), 404);
+    await vera.goto(crm("administracija"));
+    await vera.getByText("Ova radnja je dostupna samo masteru (administratoru sajta).").waitFor();
+    await vera.goto(crm("tim"));
+    await vera.getByText("Ova radnja je dostupna supervizoru i masteru.").waitFor();
+    await vera.goto(crm("klijenti/novi"));
+    await vera.getByLabel("Ime", { exact: true }).fill("Verin");
+    await vera.getByLabel("Prezime").fill("Klijent");
+    await vera.getByRole("button", { name: "Sačuvaj" }).click();
+    await vera.waitForURL(/\/crm\/klijenti\/\d+\/$/);
+    await vera.locator("dd", { hasText: "Vera Korisnić" }).waitFor();
+    await vera.goto(crm("izvestaji"));
+    assert.equal(await vera.getByRole("link", { name: "Excel", exact: true }).count(), 0);
+    await vera.goto(`${BASE}/wp-admin/`);
+    assert.match(vera.url(), /\/crm\/$/);
+    ok("pozivnica emailom; korisnik vidi samo svoje klijente, ne ulazi u administraciju, tim ni WordPress administraciju");
 
     // --- Prijava testera preko linka i odobrenje
     await page.goto(crm("administracija"));
@@ -276,34 +282,127 @@ async function main() {
     await page.getByText("Jedan zahtev za pristup čeka odobrenje").waitFor();
     await page.getByRole("link", { name: "Pregledaj zahteve" }).click();
     const request = page.locator('[data-request="tester@e2e.test"]');
-    await request.getByLabel("Izmena").uncheck();
+    await request.getByLabel("Uloga").selectOption("supervisor");
     await page.screenshot({ path: path.join(screens, "wp-administracija.png") });
     await request.getByRole("button", { name: "Odobri" }).click();
     await page.getByText("Pristup je odobren: Tea Testerović.").waitFor();
     await tester.goto(crm());
     await tester.getByRole("heading", { name: "Početna" }).waitFor();
     await tester.goto(mlinUrl);
-    assert.equal(await tester.getByRole("link", { name: "Izmeni" }).count(), 0);
+    await tester.getByRole("link", { name: "Izmeni" }).waitFor();
     await page.goto(crm("administracija"));
     await page.getByRole("button", { name: "Isključi link za prijavu" }).click();
     await page.getByRole("button", { name: "Uključi link za prijavu" }).waitFor();
     await tester.goto(signupLink);
     await tester.getByText("Link nije važeći").waitFor();
-    ok("tester se prijavljuje preko linka, čeka odobrenje i dobija dodeljene dozvole; isključen link ne važi");
+    ok("tester se prijavljuje preko linka, čeka odobrenje i dobija ulogu supervizora; isključen link ne važi");
+
+    // --- Supervizor: tim, zadaci i promena vlasnika
+    await tester.goto(crm("tim"));
+    const veraRow = tester.locator('tr[data-person="korisnik@e2e.test"]');
+    await veraRow.waitFor();
+    assert.equal((await veraRow.locator("td").nth(1).textContent())!.trim(), "1");
+    await veraRow.getByRole("link", { name: "Dodeli zadatak" }).click();
+    await tester.getByLabel("Zadatak").fill("Pozvati Mlin zbog dokumentacije");
+    await tester.getByLabel("Klijent").selectOption({ label: "E2E Mlin d.o.o." });
+    await tester.getByLabel("Rok").fill("2026-01-15");
+    await tester.getByRole("button", { name: "Sačuvaj" }).click();
+    await tester.getByText("Zadatak je dodat.").waitFor();
+    assert.ok(readdirSync(mailDir).map((f) => JSON.parse(readFileSync(path.join(mailDir, f), "utf8"))).some((m) => m.to === "korisnik@e2e.test" && m.subject.includes("Pozvati Mlin")));
+    await vera.goto(crm("zadaci"));
+    const veraTask = vera.locator('tr[data-task="Pozvati Mlin zbog dokumentacije"]');
+    await veraTask.getByText("kasni").waitFor();
+    await veraTask.getByRole("combobox").selectOption("done");
+    await vera.getByText("Status zadatka je promenjen.").waitFor();
+    await vera.goto(crm());
+    assert.equal(await vera.locator('[data-kpi="Zadaci kojima je istekao rok"] [data-kpi-value]').textContent(), "0");
+    await tester.goto(mlinUrl + "izmena/");
+    await tester.getByLabel("Vlasnik klijenta (odgovorna osoba)").selectOption({ label: "Vera Korisnić" });
+    await tester.getByRole("button", { name: "Sačuvaj", exact: true }).click();
+    // Isti telefon kao „E2E Kopija“: upozorenje o mogućem duplikatu se potvrđuje.
+    await tester.getByRole("button", { name: "Ipak sačuvaj" }).click();
+    await tester.getByText("Izmene su sačuvane.").waitFor();
+    await vera.goto(mlinUrl);
+    await vera.getByRole("heading", { name: "E2E Mlin d.o.o." }).waitFor();
+    ok("supervizor vidi tim, dodeljuje zadatak (stiže email) i menja vlasnika klijenta; korisnik završava zadatak");
+
+    // --- Portal klijenta: zahtev za dokumentaciju, poruke, dokumenti
+    await vera.goto(mlinUrl + "?tab=komunikacija");
+    await vera.locator("summary", { hasText: "Zatraži dokumentaciju" }).click();
+    await vera.getByLabel("Šta je potrebno").fill("Izvod iz APR-a");
+    await vera.getByRole("button", { name: "Pošalji zahtev" }).click();
+    await vera.getByText("Zahtev za dokumentaciju je poslat klijentu.").waitFor();
+    await vera.locator("#portal-first").fill("Milan");
+    await vera.locator("#portal-last").fill("Mlinar");
+    await vera.locator("#portal-email").fill("mlin@e2e.test");
+    await vera.getByRole("button", { name: "Pošalji pozivnicu za portal" }).click();
+    const portalLink = (await vera.locator("[data-invite-link]").textContent())!.trim();
+    const clientContext = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const client = await clientContext.newPage();
+    client.on("pageerror", (e) => errors.push(e.message));
+    await client.goto(portalLink);
+    await client.getByLabel("Nova lozinka").fill(PASSWORD);
+    await client.getByLabel("Ponovite lozinku").fill(PASSWORD);
+    await client.getByRole("button", { name: "Aktiviraj nalog" }).click();
+    await login(client, "mlin@e2e.test");
+    await client.getByRole("heading", { name: /Dobro došli, Milan Mlinar/ }).waitFor();
+    await client.locator("[data-portal-projects]", { hasText: "Knjigovodstvo 2026" }).waitFor();
+    const portalHtml = await client.content();
+    assert.ok(!portalHtml.includes("360.000") && !portalHtml.includes("Interna napomena"), "portal ne prikazuje vrednost ni interne napomene");
+    assert.ok(await noHorizontalScroll(client));
+    await client.screenshot({ path: path.join(screens, "wp-portal-telefon.png") });
+    await client.goto(crm("klijenti"));
+    assert.match(client.url(), /\/crm\/$/);
+    assert.equal((await client.goto(mlinUrl.replace(/\d+\/$/, "999999/")))!.url().endsWith("/crm/"), true);
+    await client.getByRole("link", { name: "Dostavi" }).click();
+    await client.getByLabel("Izaberite fajl").setInputFiles({ name: "apr-izvod.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\nE2E\n") });
+    await client.getByRole("button", { name: "Pošalji", exact: true }).click();
+    await client.getByText("Dokument je poslat. Firma će ga pregledati.").waitFor();
+    await client.goto(crm("poruke"));
+    await client.getByLabel("Nova poruka").fill("Poslao sam izvod, javite ako treba još nešto.");
+    await client.getByRole("button", { name: "Pošalji", exact: true }).click();
+    await client.getByText("Poruka je poslata.").waitFor();
+    // Fasciklu sa dokumentima na Apache-u zatvara .htaccess (proverava PHPUnit); ugrađeni PHP server ga ne čita, ali ni ovde nema spiska fajlova.
+    assert.equal((await (await client.request.get(`${BASE}/wp-content/uploads/crm-private/`)).text()).trim(), "");
+    await vera.goto(crm());
+    assert.equal(await vera.locator('[data-kpi="Nepročitane poruke klijenata"] [data-kpi-value]').textContent(), "1");
+    assert.equal(await vera.locator('[data-kpi="Dokumentacija za pregled"] [data-kpi-value]').textContent(), "1");
+    await vera.goto(mlinUrl + "?tab=komunikacija");
+    await vera.getByText("Poslao sam izvod, javite ako treba još nešto.").waitFor();
+    const docHref = await vera.locator("[data-requests] a[data-document]").first().getAttribute("href");
+    const doc = await vera.request.get(docHref!);
+    assert.equal(doc.status(), 200);
+    assert.match(doc.headers()["content-disposition"], /attachment/);
+    assert.equal((await doc.body()).toString(), "%PDF-1.4\nE2E\n");
+    assert.equal((await page.context().request.get(docHref!)).status(), 200);
+    const outsiderDoc = await (await browser.newContext()).request.get(docHref!, { maxRedirects: 0 });
+    assert.notEqual(outsiderDoc.status(), 200);
+    await vera.getByRole("button", { name: "Prihvati" }).click();
+    await vera.getByText("Dokumentacija je prihvaćena.").waitFor();
+    await vera.getByLabel("Nova poruka").fill("Hvala, sve je u redu.");
+    await vera.getByRole("button", { name: "Pošalji", exact: true }).click();
+    await vera.getByText("Poruka je poslata klijentu.").waitFor();
+    await client.goto(crm());
+    await client.getByText("Imate 1 novu poruku").waitFor();
+    await client.goto(crm("zahtevi"));
+    await client.locator('[data-request-item="Izvod iz APR-a"]', { hasText: "Prihvaćeno" }).waitFor();
+    await clientContext.close();
+    await veraContext.close();
+    ok("portal klijenta: vidi svoje projekte bez internih podataka, dostavlja dokument i šalje poruku; dokument je zaštićen");
 
     // --- Telefon
     await login(tester, "wpadmin@example.test", ADMIN_PASSWORD).catch(() => undefined);
     const mobile = await (await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true })).newPage();
     await login(mobile, "wpadmin@example.test", ADMIN_PASSWORD);
-    for (const p of ["", "klijenti", mlinUrl.replace(crm(), ""), "saradnje", "izvestaji", "administracija", "podesavanja", "klijenti/novi", "klijenti/uvoz"]) {
-      await mobile.goto(crm(p));
+    for (const p of ["", "klijenti", mlinUrl.replace(crm(), ""), mlinUrl.replace(crm(), "") + "?tab=komunikacija", "projekti", "zadaci", "zadaci/novi", "tim", "izvestaji", "administracija", "podesavanja", "klijenti/novi", "klijenti/uvoz"]) {
+      await mobile.goto(p.includes("?") ? crm(p.split("?")[0]) + "?" + p.split("?")[1] : crm(p));
       await mobile.locator("h1").first().waitFor();
       assert.ok(await noHorizontalScroll(mobile), `vodoravni skrol na /crm/${p}`);
     }
     await mobile.goto(crm());
     await mobile.screenshot({ path: path.join(screens, "wp-pocetna-telefon.png") });
     await mobile.getByRole("button", { name: "Meni" }).click();
-    await mobile.getByRole("link", { name: "Klijenti" }).click();
+    await mobile.getByRole("link", { name: "Klijenti", exact: true }).click();
     await mobile.waitForURL(/\/crm\/klijenti\/$/);
     ok("telefon (390 px): sve stranice bez vodoravnog skrola, meni radi");
 

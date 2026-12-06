@@ -171,7 +171,7 @@ function validate_collaboration(array $in): array
     }
     $title = text_field($in, 'title', 200, $e);
     if ($title === '') {
-        $e['title'] = __('Unesite naziv saradnje.', 'crm-platforma');
+        $e['title'] = __('Unesite naziv projekta.', 'crm-platforma');
     }
     $description = text_field($in, 'description', 2000, $e);
     $start = text_field($in, 'start_date', 10, $e);

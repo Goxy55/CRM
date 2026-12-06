@@ -1,8 +1,7 @@
 <?php
 /**
  * Stranica u WordPress administraciji (Podešavanja → CRM platforma): link ka
- * aplikaciji, ključevi za JMBG, vraćanje administratorskog pristupa i
- * ponašanje pri brisanju plugina.
+ * aplikaciji, uloge, ključevi za JMBG i ponašanje pri brisanju plugina.
  */
 
 namespace CrmPlatforma;
@@ -31,9 +30,7 @@ function admin_screen_post(): void
     }
     check_admin_referer('crm_platforma_admin');
     $action = sanitize_key($_POST['do'] ?? '');
-    if ($action === 'grant_admin') {
-        grant_admin(get_current_user_id(), 'Administrator sajta dodelio sebi ulogu administratora CRM-a (WordPress administracija)');
-    } elseif ($action === 'delete_data') {
+    if ($action === 'delete_data') {
         update_option(DELETE_DATA_OPTION, !empty($_POST['delete_data']) ? 1 : 0, false);
     }
     wp_safe_redirect(admin_url('options-general.php?page=crm-platforma&updated=1'));
@@ -42,7 +39,6 @@ function admin_screen_post(): void
 
 function admin_screen(): void
 {
-    $member = row('SELECT role, status FROM ' . table('members') . ' WHERE user_id = ?', [get_current_user_id()]);
     $sample = bin2hex(random_bytes(32));
     $sample2 = bin2hex(random_bytes(32));
     ?>
@@ -54,17 +50,14 @@ function admin_screen(): void
         <div class="notice notice-warning inline"><p><?php esc_html_e('Stalne veze su podešene na „Obično“, pa CRM radi preko adrese sa parametrima. Za kraću adresu /crm izaberite drugi oblik u Podešavanja → Stalne veze.', 'crm-platforma'); ?></p></div>
       <?php endif; ?>
 
-      <h2><?php esc_html_e('Vaš pristup', 'crm-platforma'); ?></h2>
-      <?php if ($member && $member['role'] === 'admin' && $member['status'] === 'active') : ?>
-        <p><?php esc_html_e('Vi ste administrator CRM-a.', 'crm-platforma'); ?></p>
-      <?php else : ?>
-        <p><?php esc_html_e('Niste aktivan administrator CRM-a. Kao administrator sajta možete sebi dodeliti tu ulogu (radnja se evidentira).', 'crm-platforma'); ?></p>
-        <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
-          <?php wp_nonce_field('crm_platforma_admin'); ?>
-          <input type="hidden" name="action" value="crm_platforma_admin"><input type="hidden" name="do" value="grant_admin">
-          <?php submit_button(__('Dodeli mi ulogu administratora CRM-a', 'crm-platforma'), 'secondary', 'submit', false); ?>
-        </form>
-      <?php endif; ?>
+      <h2><?php esc_html_e('Uloge', 'crm-platforma'); ?></h2>
+      <ul style="list-style:disc;padding-left:20px">
+        <li><?php esc_html_e('Master: svaki administrator ovog sajta, automatski. Upravlja korisnicima, katalogom, šifarnicima i vidi sve podatke. Uloga se ne dodeljuje u CRM-u, već kroz WordPress ulogu „Administrator“ — zato administratorski nalog sajta dajte samo osobama koje smeju da vide sve podatke klijenata.', 'crm-platforma'); ?></li>
+        <li><?php esc_html_e('Supervizor: vidi sve klijente, projekte, zadatke i pregled tima; dodeljuje zadatke i menja vlasnike klijenata.', 'crm-platforma'); ?></li>
+        <li><?php esc_html_e('Korisnik: vidi samo svoje klijente, projekte i zadatke.', 'crm-platforma'); ?></li>
+        <li><?php esc_html_e('Klijent: samo portal svog klijenta (projekti i statusi, zahtevi za dokumentaciju, poruke).', 'crm-platforma'); ?></li>
+      </ul>
+      <p><?php esc_html_e('Pristup JMBG-u i izvoz izveštaja se uključuju pojedinačno u CRM-u (Administracija → Korisnici); JMBG i masteru zahteva izričito uključenje.', 'crm-platforma'); ?></p>
 
       <h2><?php esc_html_e('JMBG', 'crm-platforma'); ?></h2>
       <?php if (jmbg_enabled()) : ?>
@@ -80,7 +73,7 @@ define('CRM_JMBG_INDEX_KEY', '<?php echo esc_html($sample2); ?>');</pre>
         <?php wp_nonce_field('crm_platforma_admin'); ?>
         <input type="hidden" name="action" value="crm_platforma_admin"><input type="hidden" name="do" value="delete_data">
         <label><input type="checkbox" name="delete_data" value="1" <?php checked((int) get_option(DELETE_DATA_OPTION, 0), 1); ?>>
-          <?php esc_html_e('Pri brisanju plugina trajno obriši i sve CRM podatke (klijente, saradnje, evidenciju).', 'crm-platforma'); ?></label>
+          <?php esc_html_e('Pri brisanju plugina trajno obriši i sve CRM podatke (klijente, projekte, zadatke, poruke, dokumente, evidenciju).', 'crm-platforma'); ?></label>
         <p class="description"><?php esc_html_e('Podrazumevano isključeno: deaktivacija ili brisanje plugina ne briše podatke.', 'crm-platforma'); ?></p>
         <?php submit_button(__('Sačuvaj', 'crm-platforma'), 'secondary', 'submit', false); ?>
       </form>

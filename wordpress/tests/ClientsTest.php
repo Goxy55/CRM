@@ -75,7 +75,7 @@ final class ClientsTest extends TestCase
     public function test_izmena_ostavlja_trag_polja_statusa_i_odgovorne_osobe(): void
     {
         $admin = admin();
-        $member = member();
+        $member = supervisor();
         $id = create_client($admin, company(['company_name' => 'TEST Izmena d.o.o.', 'phone' => '011 111 111']));
         update_client($member, $id, company(['company_name' => 'TEST Izmena d.o.o.', 'phone' => '011 222 222', 'municipality' => 'Šabac', 'status' => 'active', 'responsible_user_id' => $member->user_id]));
         $c = get_client($admin, $id);
@@ -167,8 +167,8 @@ final class ClientsTest extends TestCase
     public function test_jmbg_sifrovan_samo_ovlascenima_i_svaki_pristup_se_belezi(): void
     {
         $admin = admin();
-        $sensitive = member(['can_view_sensitive' => 1]);
-        $regular = member();
+        $sensitive = supervisor(['can_view_sensitive' => 1]);
+        $regular = supervisor();
         $jmbg = fake_jmbg();
         $this->assertSame('forbidden', outcome(fn() => create_client($regular, person(['jmbg' => $jmbg]))));
         $this->assertSame('invalid', outcome(fn() => create_client($sensitive, person(['jmbg' => '1234567890123']))));
@@ -197,19 +197,51 @@ final class ClientsTest extends TestCase
         $this->assertFalse(get_client($admin, $id)['has_jmbg']);
     }
 
-    public function test_dozvole_odredjuju_unos_izmenu_i_pregled(): void
+    public function test_korisnik_vidi_samo_svoje_klijente_a_supervizor_sve(): void
     {
         $admin = admin();
-        $read_only = member(['can_create' => 0, 'can_edit' => 0]);
-        $no_view = member(['can_view' => 0, 'can_create' => 0, 'can_edit' => 0]);
-        $id = create_client($admin, person());
-        $this->assertSame('forbidden', outcome(fn() => create_client($read_only, person())));
-        $this->assertSame('forbidden', outcome(fn() => update_client($read_only, $id, person())));
-        $this->assertSame('forbidden', outcome(fn() => set_client_status($read_only, $id, 'active')));
-        $this->assertSame('ok', outcome(fn() => get_client($read_only, $id)));
-        $this->assertSame('forbidden', outcome(fn() => get_client($no_view, $id)));
-        $this->assertSame('forbidden', outcome(fn() => list_clients($no_view)));
-        $this->assertSame('forbidden', outcome(fn() => list_audit($read_only)));
+        $user = member();
+        $colleague = member();
+        $supervisor = supervisor();
+        $others = create_client($admin, person(['responsible_user_id' => $colleague->user_id]));
+        $own = create_client($user, person(['responsible_user_id' => $colleague->user_id]));
+        // Klijent koga korisnik unese postaje njegov, bez obzira na izbor u formi.
+        $this->assertSame($user->user_id, (int) get_client($admin, $own)['responsible_user_id']);
+        $this->assertSame('ok', outcome(fn() => get_client($user, $own)));
+        $this->assertSame('not_found', outcome(fn() => get_client($user, $others)));
+        $this->assertSame('not_found', outcome(fn() => update_client($user, $others, person())));
+        $this->assertSame('not_found', outcome(fn() => set_client_status($user, $others, 'active')));
+        $ids = array_map('intval', array_column(list_clients($user, ['per_page' => 500])['rows'], 'id'));
+        $this->assertContains($own, $ids);
+        $this->assertNotContains($others, $ids);
+        $this->assertSame([], array_diff($ids, array_map('intval', array_column(rows('SELECT id FROM ' . table('clients') . ' WHERE responsible_user_id = ?', [$user->user_id]), 'id'))));
+        // Korisnik ne menja vlasnika ni svom klijentu; supervizor menja.
+        update_client($user, $own, person(['first_name' => 'Isti', 'last_name' => 'Vlasnik', 'responsible_user_id' => $colleague->user_id]));
+        $this->assertSame($user->user_id, (int) get_client($admin, $own)['responsible_user_id']);
+        update_client($supervisor, $own, person(['first_name' => 'Novi', 'last_name' => 'Vlasnik', 'responsible_user_id' => $colleague->user_id]));
+        $this->assertSame($colleague->user_id, (int) get_client($admin, $own)['responsible_user_id']);
+        $this->assertSame('not_found', outcome(fn() => get_client($user, $own)));
+        $this->assertSame('ok', outcome(fn() => get_client($supervisor, $others)));
+        // Duplikat tuđeg klijenta se prijavljuje bez otkrivanja podataka.
+        $mb = digits(8);
+        create_client($admin, company(['registration_number' => $mb, 'responsible_user_id' => $colleague->user_id]));
+        $dup = caught(fn() => create_client($user, company(['registration_number' => $mb])));
+        $this->assertSame('conflict', $dup->kind);
+        $this->assertStringNotContainsString('TEST Firma', json_encode($dup->details));
+        // Evidencija cele firme je samo za mastera.
+        $this->assertSame('forbidden', outcome(fn() => list_audit($user)));
+        $this->assertSame('forbidden', outcome(fn() => list_audit($supervisor)));
         $this->assertSame('not_found', outcome(fn() => get_client($admin, 999999)));
+    }
+
+    public function test_klijent_na_portalu_nema_pristup_evidenciji(): void
+    {
+        $id = create_client(admin(), person());
+        $portal = portal_user($id);
+        $this->assertSame('client', $portal->role);
+        foreach ([fn() => get_client($portal, $id), fn() => list_clients($portal), fn() => create_client($portal, person()), fn() => update_client($portal, $id, person()),
+            fn() => list_audit($portal, $id), fn() => dashboard($portal)] as $call) {
+            $this->assertSame('forbidden', outcome($call));
+        }
     }
 }

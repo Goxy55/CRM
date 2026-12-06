@@ -2,7 +2,7 @@
 namespace CrmPlatforma;
 
 defined('ABSPATH') || exit;
-/** @var Ctx $ctx @var array $settings @var ?string $notice @var array $errors */
+/** @var Ctx $ctx @var array $settings @var ?string $notice @var array $errors @var ?array $client */
 echo page_header(__('Podešavanja', 'crm-platforma'));
 $granted = array_filter([
     $ctx->can('view') ? __('Pregled podataka', 'crm-platforma') : null, $ctx->can('create') ? __('Unos', 'crm-platforma') : null,
@@ -15,7 +15,8 @@ $granted = array_filter([
   <section class="<?php echo CARD; ?>"><?php echo card_header(__('Moj nalog', 'crm-platforma')); ?>
     <div class="p-4 sm:p-5"><?php echo definition_list([
         [__('Ime i prezime', 'crm-platforma'), e($ctx->name)], [__('Email', 'crm-platforma'), e($ctx->email)],
-        [__('Uloga', 'crm-platforma'), e(role_labels()[$ctx->role])], [__('Dozvole', 'crm-platforma'), e(implode(', ', $granted) ?: __('Nema', 'crm-platforma'))],
+        [__('Uloga', 'crm-platforma'), e(role_labels()[$ctx->role])],
+        $client ? [__('Klijent', 'crm-platforma'), e($client['display_name'])] : [__('Dozvole', 'crm-platforma'), e(implode(', ', $granted) ?: __('Nema', 'crm-platforma'))],
     ]); ?></div>
   </section>
 
@@ -26,7 +27,7 @@ $granted = array_filter([
         <?php echo form_fields('organization'); ?>
         <?php echo field(__('Naziv firme', 'crm-platforma'), 'org-name', input('name', $settings['name'], ['id' => 'org-name', 'required' => true]), $errors, '', true); ?>
         <?php $currencies = array_unique(array_merge(CURRENCIES, [$settings['currency']]));
-        echo field(__('Podrazumevana valuta', 'crm-platforma'), 'org-currency', select('currency', array_combine($currencies, $currencies), $settings['currency'], ['id' => 'org-currency']), $errors, __('Predlaže se pri unosu nove saradnje.', 'crm-platforma')); ?>
+        echo field(__('Podrazumevana valuta', 'crm-platforma'), 'org-currency', select('currency', array_combine($currencies, $currencies), $settings['currency'], ['id' => 'org-currency']), $errors, __('Predlaže se pri unosu novog projekta.', 'crm-platforma')); ?>
         <div class="sm:col-span-2"><button type="submit" class="<?php echo btn('primary'); ?>"><?php echo e(__('Sačuvaj', 'crm-platforma')); ?></button></div>
       </form>
       <div class="flex flex-wrap items-end gap-3 border-t border-slate-200 p-4">

@@ -47,6 +47,12 @@ function format_money(?string $value, string $currency): string
     return $grouped . ',' . str_pad(substr($dec, 0, 2), 2, '0') . ' ' . $currency;
 }
 
+/** Iznos bez valute (1.234,50), za tabele izveštaja; prazno ostaje prazno. */
+function format_amount(?string $value): string
+{
+    return $value === null || $value === '' ? '' : trim(substr(format_money($value, ''), 0, -1));
+}
+
 function btn(string $variant = 'primary', string $extra = ''): string
 {
     $base = 'inline-flex items-center justify-center gap-2 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 min-h-10 cursor-pointer';
@@ -137,6 +143,33 @@ function collaboration_status_badge(string $status): string
 {
     $tones = ['planned' => 'neutral', 'negotiation' => 'amber', 'contracted' => 'blue', 'in_progress' => 'green', 'completed' => 'slate', 'cancelled' => 'red'];
     return badge(collaboration_status_labels()[$status] ?? $status, $tones[$status] ?? 'neutral');
+}
+
+function task_status_badge(string $status): string
+{
+    $tones = ['open' => 'blue', 'in_progress' => 'amber', 'done' => 'green', 'cancelled' => 'slate'];
+    return badge(task_status_labels()[$status] ?? $status, $tones[$status] ?? 'neutral');
+}
+
+function request_status_badge(string $status): string
+{
+    $tones = ['requested' => 'amber', 'submitted' => 'blue', 'accepted' => 'green', 'rejected' => 'red'];
+    return badge(request_status_labels()[$status] ?? $status, $tones[$status] ?? 'neutral');
+}
+
+/** Link za preuzimanje dokumenta (provera prava je na serveru). */
+function document_link(array $d): string
+{
+    return '<a class="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline" href="' . esc_url(url('dokument/' . (int) $d['id'])) . '" data-document>'
+        . '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6"/></svg>'
+        . e($d['original_name']) . '</a> <span class="text-xs text-slate-500">' . e(size_format((int) $d['size'], 1)) . '</span>';
+}
+
+/** Polje za izbor fajla sa ograničenjima koje server proverava. */
+function file_input(string $name, string $id, bool $required = false): string
+{
+    return '<input id="' . a($id) . '" name="' . a($name) . '" type="file"' . ($required ? ' required' : '')
+        . ' accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx,.xls,.xlsx,.odt,.ods,.txt,.csv,.zip" class="' . CONTROL . ' py-1.5">';
 }
 
 function alert(string $tone, string $title, string $body_html = ''): string

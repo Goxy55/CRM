@@ -2,7 +2,7 @@
 namespace CrmPlatforma;
 
 defined('ABSPATH') || exit;
-/** @var Ctx $ctx @var array $c @var string $tab @var ?string $revealed @var array $collaborations @var array $audit */
+/** @var Ctx $ctx @var array $c @var string $tab @var ?string $revealed @var ?string $notice @var array $errors @var array $counts */
 $id = (int) $c['id'];
 $base = url("klijenti/$id");
 $status_control = $ctx->can('edit')
@@ -13,12 +13,17 @@ $status_control = $ctx->can('edit')
     : client_status_badge($c['status']);
 echo page_header($c['display_name'], client_type_labels()[$c['type']],
     $status_control . ($ctx->can('edit') ? '<a class="' . btn('secondary') . '" href="' . esc_url(url("klijenti/$id/izmena")) . '">' . e(__('Izmeni', 'crm-platforma')) . '</a>' : ''));
+$pending = $counts['unread'] + $counts['submitted'];
 echo tabs([
     ['osnovni', __('Osnovni podaci', 'crm-platforma'), $base],
-    ['saradnje', __('Saradnje', 'crm-platforma'), url("klijenti/$id", ['tab' => 'saradnje'])],
+    ['projekti', __('Projekti', 'crm-platforma'), url("klijenti/$id", ['tab' => 'projekti'])],
+    ['zadaci', __('Zadaci', 'crm-platforma'), url("klijenti/$id", ['tab' => 'zadaci'])],
+    ['komunikacija', __('Komunikacija i dokumenti', 'crm-platforma') . ($pending ? " ($pending)" : ''), url("klijenti/$id", ['tab' => 'komunikacija'])],
     ['aktivnosti', __('Aktivnosti', 'crm-platforma'), url("klijenti/$id", ['tab' => 'aktivnosti'])],
-    ['dokumentacija', __('Dokumentacija', 'crm-platforma'), url("klijenti/$id", ['tab' => 'dokumentacija'])],
 ], $tab);
+if ($notice) {
+    echo '<div class="mb-4">' . alert('error', '', e($notice)) . '</div>';
+}
 
 if ($tab === 'osnovni') :
     $identity = [[__('Tip klijenta', 'crm-platforma'), e(client_type_labels()[$c['type']])]];
@@ -74,17 +79,26 @@ if ($tab === 'osnovni') :
       </section>
     <?php endif; ?>
   </div>
-<?php elseif ($tab === 'saradnje') : ?>
+<?php elseif ($tab === 'projekti') : ?>
   <section class="<?php echo CARD; ?>">
-    <?php echo card_header(__('Saradnje', 'crm-platforma'), sprintf(__('%d ukupno', 'crm-platforma'), count($collaborations)),
-        $ctx->can('create') ? '<a class="' . btn('primary') . '" href="' . esc_url(url('saradnje/nova', ['klijent' => $id])) . '">+ ' . e(__('Nova saradnja', 'crm-platforma')) . '</a>' : '');
-    echo $collaborations ? data_table(__('Saradnje klijenta', 'crm-platforma'), [
-        ['title', __('Saradnja', 'crm-platforma'), 'link:saradnje/{id}'], ['service_name', __('Usluga', 'crm-platforma'), 'text'],
+    <?php echo card_header(__('Projekti', 'crm-platforma'), sprintf(__('%d ukupno', 'crm-platforma'), count($collaborations)),
+        $ctx->can('create') ? '<a class="' . btn('primary') . '" href="' . esc_url(url('projekti/novi', ['klijent' => $id])) . '">+ ' . e(__('Novi projekat', 'crm-platforma')) . '</a>' : '');
+    echo $collaborations ? data_table(__('Projekti klijenta', 'crm-platforma'), [
+        ['title', __('Projekat', 'crm-platforma'), 'link:projekti/{id}'], ['service_name', __('Usluga', 'crm-platforma'), 'text'],
         ['status', __('Status', 'crm-platforma'), 'collab_status'], ['start_date', __('Početak', 'crm-platforma'), 'date'],
         ['planned_end_date', __('Planirani završetak', 'crm-platforma'), 'date'], ['contract_value', __('Ugovorena vrednost', 'crm-platforma'), 'money'],
         ['responsible_name', __('Odgovorna osoba', 'crm-platforma'), 'text'],
-    ], $collaborations) : empty_state(__('Klijent još nema saradnji', 'crm-platforma'), __('Saradnja povezuje klijenta sa uslugom iz kataloga i prati njen status.', 'crm-platforma')); ?>
+    ], $collaborations) : empty_state(__('Klijent još nema projekata', 'crm-platforma'), __('Projekat povezuje klijenta sa uslugom iz kataloga i prati njen status; klijent ga vidi na svom portalu.', 'crm-platforma')); ?>
   </section>
+<?php elseif ($tab === 'zadaci') : ?>
+  <section class="<?php echo CARD; ?>">
+    <?php echo card_header(__('Zadaci', 'crm-platforma'), sprintf(__('%d ukupno', 'crm-platforma'), count($tasks)),
+        '<a class="' . btn('primary') . '" href="' . esc_url(url('zadaci/novi', ['klijent' => $id])) . '">+ ' . e(__('Novi zadatak', 'crm-platforma')) . '</a>');
+    echo $tasks ? view('partials/task-table', ['ctx' => $ctx, 'rows' => $tasks, 'show_client' => false]) : empty_state(__('Nema zadataka za ovog klijenta', 'crm-platforma')); ?>
+  </section>
+<?php elseif ($tab === 'komunikacija') :
+    echo view('partials/client-communication', ['ctx' => $ctx, 'c' => $c, 'messages' => $messages, 'requests' => $requests, 'documents' => $documents,
+        'accounts' => $accounts, 'invitations' => $invitations, 'projects' => $projects, 'invite' => $invite, 'errors' => $errors]); ?>
 <?php elseif ($tab === 'aktivnosti') : ?>
   <section class="<?php echo CARD; ?>">
     <?php echo card_header(__('Istorija aktivnosti', 'crm-platforma'), sprintf(__('%d zapisa', 'crm-platforma'), $audit['total']));
@@ -98,6 +112,4 @@ if ($tab === 'osnovni') :
       </table></div>
     <?php else : echo empty_state(__('Nema zabeleženih aktivnosti', 'crm-platforma')); endif; ?>
   </section>
-<?php else : ?>
-  <section class="<?php echo CARD; ?>"><?php echo empty_state(__('Dokumentacija je planirana za narednu fazu', 'crm-platforma'), __('Čuvanje i pregled dokumenata klijenta nisu deo ove verzije.', 'crm-platforma')); ?></section>
 <?php endif;

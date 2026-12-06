@@ -68,7 +68,13 @@ echo page_header($title);
     <?php echo card_header(__('Poslovni odnos', 'crm-platforma')); ?>
     <div class="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
       <?php echo field(__('Delatnost', 'crm-platforma'), 'activity_id', select('activity_id', options_of($lookups['activities'], $val('activity_id')), $val('activity_id'), [], '—'), $errors); ?>
-      <?php echo field(__('Odgovorna osoba', 'crm-platforma'), 'responsible_user_id', select('responsible_user_id', options_of($lookups['members'], $val('responsible_user_id')), $val('responsible_user_id'), [], __('Nije dodeljeno', 'crm-platforma')), $errors); ?>
+      <?php if ($ctx->sees_all()) :
+          echo field(__('Vlasnik klijenta (odgovorna osoba)', 'crm-platforma'), 'responsible_user_id', select('responsible_user_id', options_of($lookups['members'], $val('responsible_user_id')), $val('responsible_user_id'), [], __('Nije dodeljeno', 'crm-platforma')), $errors);
+      else : ?>
+        <div><p class="mb-1 text-sm font-medium text-slate-700"><?php echo e(__('Vlasnik klijenta (odgovorna osoba)', 'crm-platforma')); ?></p>
+          <p class="text-sm text-slate-600"><?php echo e($id ? (user_name((int) $val('responsible_user_id')) ?: __('Nije dodeljeno', 'crm-platforma')) : $ctx->name); ?></p>
+          <p class="mt-0.5 text-xs text-slate-500"><?php echo e(__('Vlasnika menja supervizor.', 'crm-platforma')); ?></p></div>
+      <?php endif; ?>
       <?php echo field(__('Datum prvog kontakta', 'crm-platforma'), 'first_contact_date', input('first_contact_date', $val('first_contact_date'), ['type' => 'date'], $errors), $errors); ?>
       <?php echo field(__('Napomena', 'crm-platforma'), 'note', textarea('note', $val('note')), $errors, '', false, 'sm:col-span-2'); ?>
     </div>

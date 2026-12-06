@@ -10,10 +10,16 @@ defined('ABSPATH') || exit;
 const CLIENT_TYPES = ['person', 'farm', 'entrepreneur', 'company'];
 const CLIENT_STATUSES = ['potential', 'contacted', 'negotiation', 'active', 'inactive', 'archived'];
 const COLLABORATION_STATUSES = ['planned', 'negotiation', 'contracted', 'in_progress', 'completed', 'cancelled'];
-/** Saradnje koje se broje kao aktivne. */
+/** Projekti koji se broje kao aktivni. */
 const ACTIVE_COLLABORATION_STATUSES = ['contracted', 'in_progress'];
 const CURRENCIES = ['RSD', 'EUR', 'USD', 'CHF'];
-const PERMISSIONS = ['can_view', 'can_create', 'can_edit', 'can_export', 'can_view_sensitive'];
+/** Dodatne dozvole po osobi; ostalo određuje uloga. */
+const PERMISSIONS = ['can_export', 'can_view_sensitive'];
+/** Uloge zaposlenih koje master dodeljuje (master je administrator sajta, klijent se poziva sa profila klijenta). */
+const STAFF_ROLES = ['supervisor', 'user'];
+const TASK_STATUSES = ['open', 'in_progress', 'done', 'cancelled'];
+const TASK_PRIORITIES = ['low', 'normal', 'high'];
+const REQUEST_STATUSES = ['requested', 'submitted', 'accepted', 'rejected'];
 
 /** @return array<string,string> */
 function client_type_labels(): array
@@ -55,17 +61,43 @@ function collaboration_status_labels(): array
 /** @return array<string,string> */
 function role_labels(): array
 {
-    return ['admin' => __('Administrator', 'crm-platforma'), 'user' => __('Korisnik', 'crm-platforma')];
+    return [
+        'master' => __('Master (administrator sajta)', 'crm-platforma'),
+        'supervisor' => __('Supervizor', 'crm-platforma'),
+        'user' => __('Korisnik', 'crm-platforma'),
+        'client' => __('Klijent', 'crm-platforma'),
+    ];
+}
+
+/** @return array<string,string> */
+function task_status_labels(): array
+{
+    return [
+        'open' => __('Otvoren', 'crm-platforma'), 'in_progress' => __('U toku', 'crm-platforma'),
+        'done' => __('Završen', 'crm-platforma'), 'cancelled' => __('Otkazan', 'crm-platforma'),
+    ];
+}
+
+/** @return array<string,string> */
+function task_priority_labels(): array
+{
+    return ['low' => __('Nizak', 'crm-platforma'), 'normal' => __('Normalan', 'crm-platforma'), 'high' => __('Visok', 'crm-platforma')];
+}
+
+/** @return array<string,string> */
+function request_status_labels(): array
+{
+    return [
+        'requested' => __('Traženo', 'crm-platforma'), 'submitted' => __('Dostavljeno', 'crm-platforma'),
+        'accepted' => __('Prihvaćeno', 'crm-platforma'), 'rejected' => __('Vraćeno na dopunu', 'crm-platforma'),
+    ];
 }
 
 /** @return array<string,string> */
 function permission_labels(): array
 {
     return [
-        'can_view' => __('Pregled podataka', 'crm-platforma'),
-        'can_create' => __('Unos', 'crm-platforma'),
-        'can_edit' => __('Izmena', 'crm-platforma'),
-        'can_export' => __('Izvoz', 'crm-platforma'),
+        'can_export' => __('Izvoz izveštaja', 'crm-platforma'),
         'can_view_sensitive' => __('Osetljivi podaci (JMBG)', 'crm-platforma'),
     ];
 }

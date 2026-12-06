@@ -6,6 +6,8 @@ use CrmPlatforma\AppError;
 use CrmPlatforma\Ctx;
 
 use function CrmPlatforma\create_wp_user;
+use function CrmPlatforma\exec_sql;
+use function CrmPlatforma\table;
 use function CrmPlatforma\insert;
 use function CrmPlatforma\load_ctx;
 use function CrmPlatforma\now;
@@ -17,20 +19,41 @@ function unique(): string
     return substr(bin2hex(random_bytes(4)), 0, 8);
 }
 
-/** Administrator koji je aktivirao plugin (WordPress korisnik 1). */
+/** Master: administrator sajta koji je aktivirao plugin (WordPress korisnik 1), sa dozvolom za JMBG. */
 function admin(): Ctx
 {
     return load_ctx(1) ?? throw new \RuntimeException('Nema administratora.');
 }
 
-/** Novi član sa zadatom ulogom i dozvolama. */
+/** Novi zaposleni (podrazumevano uloga „korisnik“) sa zadatim dozvolama. */
 function member(array $access = []): Ctx
 {
     $email = 'user-' . unique() . '@example.test';
     $id = create_wp_user($email, 'Korisnik', unique(), PASSWORD);
-    $access += ['role' => 'user', 'can_view' => 1, 'can_create' => 1, 'can_edit' => 1, 'can_export' => 0, 'can_view_sensitive' => 0];
+    $access += ['role' => 'user', 'can_export' => 0, 'can_view_sensitive' => 0];
     insert('members', $access + ['user_id' => $id, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
     return load_ctx($id);
+}
+
+function supervisor(array $access = []): Ctx
+{
+    return member(['role' => 'supervisor'] + $access);
+}
+
+/** Nalog klijenta na portalu. */
+function portal_user(int $client_id): Ctx
+{
+    $id = create_wp_user('klijent-' . unique() . '@example.test', 'Klijent', unique(), PASSWORD);
+    insert('members', ['user_id' => $id, 'role' => 'client', 'client_id' => $client_id, 'status' => 'active', 'created_at' => now(), 'updated_at' => now()]);
+    return load_ctx($id);
+}
+
+/** Privremeni fajl zadatog imena i sadržaja, u obliku unosa iz $_FILES. */
+function upload(string $name, string $content = "%PDF-1.4\n% test\n"): array
+{
+    $path = tempnam(sys_get_temp_dir(), 'crm-up');
+    file_put_contents($path, $content);
+    return ['name' => $name, 'tmp_name' => $path, 'error' => UPLOAD_ERR_OK, 'size' => strlen($content)];
 }
 
 function person(array $overrides = []): array

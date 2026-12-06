@@ -3,7 +3,7 @@ namespace CrmPlatforma;
 
 defined('ABSPATH') || exit;
 /** @var Ctx $ctx @var string $key @var array $q @var ?array $report @var string $error @var array $lookups */
-echo page_header(__('Izveštaji', 'crm-platforma'), __('Pregledi iz evidencije klijenata i saradnji.', 'crm-platforma'));
+echo page_header(__('Izveštaji', 'crm-platforma'), $ctx->sees_all() ? __('Pregledi iz evidencije klijenata i projekata.', 'crm-platforma') : __('Pregledi za vaše klijente i projekte.', 'crm-platforma'));
 $keep = array_filter($q);
 ?>
 <nav aria-label="<?php echo a(__('Vrsta izveštaja', 'crm-platforma')); ?>" class="mb-4 flex flex-wrap gap-1.5">
@@ -20,12 +20,12 @@ $keep = array_filter($q);
     <?php echo field(__('Period do', 'crm-platforma'), 'to', input('to', $q['to'], ['type' => 'date'])); ?>
     <?php echo field(__('Status klijenta', 'crm-platforma'), 'status', select('status', client_status_labels(), $q['status'], $key === 'active_clients' ? ['disabled' => true] : [], __('Svi osim arhiviranih', 'crm-platforma'))); ?>
     <?php echo field(__('Delatnost', 'crm-platforma'), 'activity_id', select('activity_id', array_column($lookups['activities'], 'name', 'id'), $q['activity_id'], [], __('Sve delatnosti', 'crm-platforma'))); ?>
-    <?php echo field(__('Odgovorna osoba', 'crm-platforma'), 'responsible_user_id', select('responsible_user_id', array_column($lookups['members'], 'name', 'id'), $q['responsible_user_id'], [], __('Svi', 'crm-platforma'))); ?>
+    <?php if ($ctx->sees_all()) : echo field(__('Odgovorna osoba', 'crm-platforma'), 'responsible_user_id', select('responsible_user_id', array_column($lookups['members'], 'name', 'id'), $q['responsible_user_id'], [], __('Svi', 'crm-platforma'))); endif; ?>
     <div class="flex gap-2 sm:col-span-2 lg:col-span-5">
       <button type="submit" class="<?php echo btn('primary'); ?>"><?php echo e(__('Primeni', 'crm-platforma')); ?></button>
       <a class="<?php echo btn('ghost'); ?>" href="<?php echo esc_url(url('izvestaji', ['report' => $key])); ?>"><?php echo e(__('Poništi filtere', 'crm-platforma')); ?></a>
     </div>
-    <p class="text-xs text-slate-500 sm:col-span-2 lg:col-span-5"><?php echo e(__('Period se odnosi na datum prvog kontakta, a ako on nije unet, na datum unosa klijenta.', 'crm-platforma')); ?></p>
+    <p class="text-xs text-slate-500 sm:col-span-2 lg:col-span-5"><?php echo e($key === 'revenue' ? __('Period se odnosi na datum početka projekta.', 'crm-platforma') : __('Period se odnosi na datum prvog kontakta, a ako on nije unet, na datum unosa klijenta.', 'crm-platforma')); ?></p>
   </form>
 </section>
 <?php if ($error) : echo alert('error', '', e($error)); endif;
@@ -35,7 +35,7 @@ if (!$report) {
 $export = static fn(string $format) => url('izvestaji/izvoz', ['report' => $key, 'format' => $format, '_wpnonce' => wp_create_nonce('crm_export')] + $keep);
 $actions = $ctx->can('export')
     ? '<div class="flex gap-2"><a class="' . btn('secondary') . '" href="' . esc_url($export('xlsx')) . '">' . e(__('Excel', 'crm-platforma')) . '</a><a class="' . btn('secondary') . '" href="' . esc_url($export('pdf')) . '">' . e(__('PDF', 'crm-platforma')) . '</a></div>'
-    : '<span class="text-xs text-slate-500">' . e(__('Izvoz zahteva dozvolu administratora.', 'crm-platforma')) . '</span>';
+    : '<span class="text-xs text-slate-500">' . e(__('Izvoz zahteva dozvolu mastera.', 'crm-platforma')) . '</span>';
 ?>
 <section class="<?php echo CARD; ?>">
   <?php echo card_header($report['title'], describe_filters($report['filters']), $actions);

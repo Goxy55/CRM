@@ -14,10 +14,9 @@ function activate(): void
 {
     migrate();
     add_role(MEMBER_ROLE, 'CRM korisnik', ['read' => true]);
-    // Ko aktivira plugin postaje prvi administrator CRM-a.
-    $user = get_current_user_id();
-    if ($user && current_user_can('manage_options') && !val('SELECT 1 FROM ' . table('members') . " WHERE role = 'admin' AND status = 'active'")) {
-        grant_admin($user, 'Administrator dodeljen pri aktivaciji plugina');
+    // Administratori sajta su master automatski (load_ctx); ovde se samo upisuje aktivator.
+    if (($user = get_current_user_id()) && current_user_can('manage_options')) {
+        load_ctx($user);
     }
     register_rewrite();
     flush_rewrite_rules();
@@ -26,14 +25,6 @@ function activate(): void
 function deactivate(): void
 {
     flush_rewrite_rules();
-}
-
-function grant_admin(int $user_id, string $summary): void
-{
-    exec_sql('INSERT INTO ' . table('members') . " (user_id, role, status, can_view, can_create, can_edit, can_export, can_view_sensitive, created_at, updated_at)
-              VALUES (?, 'admin', 'active', 1, 1, 1, 1, 0, ?, ?)
-              ON DUPLICATE KEY UPDATE role = 'admin', status = 'active', updated_at = VALUES(updated_at)", [$user_id, now(), now()]);
-    audit($user_id, 'member.admin_granted', 'member', $user_id, null, $summary);
 }
 
 function boot(): void
@@ -104,7 +95,7 @@ function require_member(): Ctx
 function page(Ctx $ctx, string $title, string $content): string
 {
     return view('layout', ['ctx' => $ctx, 'title' => $title, 'content' => $content, 'flash' => take_flash(),
-        'settings' => get_settings(), 'requests' => count_access_requests($ctx)]);
+        'settings' => get_settings(), 'requests' => count_access_requests($ctx), 'portal' => $ctx->is_client() ? portal_counts($ctx) : null]);
 }
 
 function auth_page(string $title, string $content): string
@@ -125,6 +116,12 @@ function dispatch(): void
     header('Referrer-Policy: same-origin');
     $segments = array_values(array_filter(explode('/', trim((string) get_query_var('crm_route'), '/')), 'strlen'));
     try {
+        if (is_post() && !$_POST && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
+            status_header(413);
+            echo auth_page(__('Prevelik sadržaj', 'crm-platforma'), alert('warning', __('Poslati fajl je prevelik', 'crm-platforma'),
+                e(sprintf(__('Server prima najviše %s po slanju. Vratite se i pošaljite manji fajl.', 'crm-platforma'), size_format(wp_max_upload_size())))));
+            exit;
+        }
         if (is_post() && !wp_verify_nonce((string) req('_crm_nonce'), 'crm_platforma')) {
             status_header(403);
             echo auth_page(__('Sesija je istekla', 'crm-platforma'), alert('warning', __('Obrazac je zastareo', 'crm-platforma'),
@@ -158,28 +155,62 @@ function dispatch(): void
 /** @param array<int,string> $s Delovi putanje posle /crm/. */
 function route(array $s): ?string
 {
+    $public = match (true) {
+        $s === ['prijava'] => login_page(...),
+        $s === ['odjava'] => logout_action(...),
+        ($s[0] ?? '') === 'pozivnica' && count($s) === 2 => static fn() => invitation_page($s[1]),
+        ($s[0] ?? '') === 'registracija' && count($s) === 2 => static fn() => signup_page($s[1]),
+        $s === ['bez-pristupa'] => no_access_page(...),
+        default => null,
+    };
+    if ($public) {
+        return $public();
+    }
+    $ctx = require_member();
     $first = $s[0] ?? '';
     $id = isset($s[1]) ? positive_int($s[1]) : null;
+    if ($first === 'dokument' && $id && count($s) === 2) {
+        return document_download($ctx, $id);
+    }
+    if ($ctx->is_client()) {
+        return portal_route($ctx, $s);
+    }
+    if ($first === 'saradnje') {
+        // Stare adrese: saradnje su sada projekti.
+        $rest = array_slice($s, 1);
+        redirect(url(implode('/', array_merge(['projekti'], $rest === ['nova'] ? ['novi'] : $rest)), array_intersect_key($_GET, ['klijent' => 1])));
+    }
     return match (true) {
-        $s === [] => dashboard_page(require_member()),
-        $s === ['prijava'] => login_page(),
-        $s === ['odjava'] => logout_action(),
-        $first === 'pozivnica' && count($s) === 2 => invitation_page($s[1]),
-        $first === 'registracija' && count($s) === 2 => signup_page($s[1]),
-        $s === ['bez-pristupa'] => no_access_page(),
-        $s === ['klijenti'] => clients_page(require_member()),
-        $s === ['klijenti', 'novi'] => client_form_page(require_member(), null),
-        $s === ['klijenti', 'uvoz'] => import_page(require_member()),
-        $first === 'klijenti' && $id && count($s) === 2 => client_page(require_member(), $id),
-        $first === 'klijenti' && $id && ($s[2] ?? '') === 'izmena' && count($s) === 3 => client_form_page(require_member(), $id),
-        $s === ['saradnje'] => collaborations_page(require_member()),
-        $s === ['saradnje', 'nova'] => collaboration_form_page(require_member(), null),
-        $first === 'saradnje' && $id && count($s) === 2 => collaboration_form_page(require_member(), $id),
-        $s === ['izvestaji'] => reports_page(require_member()),
-        $s === ['izvestaji', 'izvoz'] => export_action(require_member()),
-        $s === ['administracija'] => admin_page(require_member()),
-        $s === ['podesavanja'] => settings_page(require_member()),
+        $s === [] => dashboard_page($ctx),
+        $s === ['klijenti'] => clients_page($ctx),
+        $s === ['klijenti', 'novi'] => client_form_page($ctx, null),
+        $s === ['klijenti', 'uvoz'] => import_page($ctx),
+        $first === 'klijenti' && $id && count($s) === 2 => client_page($ctx, $id),
+        $first === 'klijenti' && $id && ($s[2] ?? '') === 'izmena' && count($s) === 3 => client_form_page($ctx, $id),
+        $s === ['projekti'] => collaborations_page($ctx),
+        $s === ['projekti', 'novi'] => collaboration_form_page($ctx, null),
+        $first === 'projekti' && $id && count($s) === 2 => collaboration_form_page($ctx, $id),
+        $s === ['zadaci'] => tasks_page($ctx),
+        $s === ['zadaci', 'novi'] => task_form_page($ctx, null),
+        $first === 'zadaci' && $id && count($s) === 2 => task_form_page($ctx, $id),
+        $s === ['tim'] => team_page($ctx),
+        $s === ['izvestaji'] => reports_page($ctx),
+        $s === ['izvestaji', 'izvoz'] => export_action($ctx),
+        $s === ['administracija'] => admin_page($ctx),
+        $s === ['podesavanja'] => settings_page($ctx),
         default => throw not_found(__('Stranica nije pronađena.', 'crm-platforma')),
+    };
+}
+
+/** Portal klijenta: samo njegove stranice; sve ostalo vodi na početnu portala. */
+function portal_route(Ctx $ctx, array $s): string
+{
+    return match ($s) {
+        [] => portal_home_page($ctx),
+        ['zahtevi'] => portal_requests_page($ctx),
+        ['poruke'] => portal_messages_page($ctx),
+        ['podesavanja'] => settings_page($ctx),
+        default => redirect(url()),
     };
 }
 
@@ -367,34 +398,93 @@ function client_form_page(Ctx $ctx, ?int $id): string
     ]));
 }
 
+const CLIENT_TABS = ['osnovni', 'projekti', 'zadaci', 'komunikacija', 'aktivnosti'];
+
 function client_page(Ctx $ctx, int $id): string
 {
+    $client = get_client($ctx, $id);
+    $tab = query_arg('tab') === 'saradnje' ? 'projekti' : query_arg('tab');
+    $tab = in_array($tab, CLIENT_TABS, true) ? $tab : 'osnovni';
     $revealed = null;
+    $notice = null;
+    $errors = [];
     if (is_post()) {
         $action = (string) req('crm_action');
-        if ($action === 'status') {
-            set_client_status($ctx, $id, (string) req('status'));
-            flash('success', __('Status je promenjen.', 'crm-platforma'));
-            redirect(url("klijenti/$id"));
-        }
-        if ($action === 'reveal_jmbg') {
-            $revealed = reveal_jmbg($ctx, $id);
+        $item = positive_int(req('id')) ?? 0;
+        $back = url("klijenti/$id", ['tab' => $tab === 'osnovni' ? '' : $tab]);
+        try {
+            switch ($action) {
+                case 'status':
+                    set_client_status($ctx, $id, (string) req('status'));
+                    flash('success', __('Status je promenjen.', 'crm-platforma'));
+                    redirect(url("klijenti/$id"));
+                case 'reveal_jmbg':
+                    $revealed = reveal_jmbg($ctx, $id);
+                    break;
+                case 'message':
+                    send_message($ctx, $id, (string) req('body'), $_FILES['file'] ?? null, positive_int(req('collaboration_id')));
+                    flash('success', __('Poruka je poslata klijentu.', 'crm-platforma'));
+                    redirect($back);
+                case 'request':
+                    create_request($ctx, $id, wp_unslash($_POST));
+                    flash('success', __('Zahtev za dokumentaciju je poslat klijentu.', 'crm-platforma'));
+                    redirect($back);
+                case 'review':
+                    review_request($ctx, $item, req('decision') === 'accept', (string) req('review_note'));
+                    flash('success', req('decision') === 'accept' ? __('Dokumentacija je prihvaćena.', 'crm-platforma') : __('Klijentu je poslat zahtev za dopunu.', 'crm-platforma'));
+                    redirect($back);
+                case 'upload':
+                    upload_staff_document($ctx, $id, $_FILES['file'] ?? [], (bool) req('visible_to_client'));
+                    flash('success', __('Dokument je dodat.', 'crm-platforma'));
+                    redirect($back);
+                case 'invite_client':
+                    set_transient('crm_invite_' . $ctx->user_id, invite_client($ctx, $id, wp_unslash($_POST)), 300);
+                    redirect($back);
+                case 'revoke_invitation':
+                    revoke_invitation($ctx, $item);
+                    flash('success', __('Pozivnica je povučena.', 'crm-platforma'));
+                    redirect($back);
+                case 'client_account':
+                    set_client_account_status($ctx, $id, positive_int(req('user_id')) ?? 0, (bool) req('active'));
+                    flash('success', __('Pristup portalu je izmenjen.', 'crm-platforma'));
+                    redirect($back);
+            }
+        } catch (AppError $e) {
+            if ($e->kind === 'forbidden' || $e->kind === 'not_found') {
+                throw $e;
+            }
+            $notice = $e->getMessage();
+            $errors = $e->details['fields'] ?? [];
         }
     }
-    $client = get_client($ctx, $id);
-    $tab = in_array(query_arg('tab'), ['saradnje', 'aktivnosti', 'dokumentacija'], true) ? query_arg('tab') : 'osnovni';
     $extra = match ($tab) {
-        'saradnje' => ['collaborations' => list_collaborations($ctx, ['client_id' => $id])],
+        'projekti' => ['collaborations' => list_collaborations($ctx, ['client_id' => $id])],
+        'zadaci' => ['tasks' => list_tasks($ctx, ['client_id' => $id, 'status' => 'all'])],
+        'komunikacija' => [
+            'messages' => list_messages($ctx, $id), 'requests' => list_requests($ctx, $id), 'documents' => list_documents($ctx, $id),
+            'accounts' => list_client_accounts($ctx, $id), 'invitations' => list_invitations($ctx, $id),
+            'projects' => list_collaborations($ctx, ['client_id' => $id]), 'invite' => take_invite($ctx),
+        ],
         'aktivnosti' => ['audit' => list_audit($ctx, $id, 1, 100)],
         default => [],
     };
-    return page($ctx, $client['display_name'], view('client', ['ctx' => $ctx, 'c' => $client, 'tab' => $tab, 'revealed' => $revealed] + $extra));
+    return page($ctx, $client['display_name'], view('client', ['ctx' => $ctx, 'c' => $client, 'tab' => $tab, 'revealed' => $revealed,
+        'notice' => $notice, 'errors' => $errors, 'counts' => staff_communication_counts($id)] + $extra));
+}
+
+function take_invite(Ctx $ctx): ?array
+{
+    $invite = get_transient('crm_invite_' . $ctx->user_id);
+    if ($invite) {
+        delete_transient('crm_invite_' . $ctx->user_id);
+    }
+    return $invite ?: null;
 }
 
 function collaborations_page(Ctx $ctx): string
 {
     $f = ['q' => query_arg('q'), 'status' => query_arg('status'), 'service_id' => query_arg('service_id'), 'responsible_user_id' => query_arg('responsible_user_id')];
-    return page($ctx, __('Saradnje', 'crm-platforma'), view('collaborations', ['ctx' => $ctx, 'f' => $f, 'rows' => list_collaborations($ctx, $f), 'lookups' => lookups()]));
+    return page($ctx, __('Projekti', 'crm-platforma'), view('collaborations', ['ctx' => $ctx, 'f' => $f, 'rows' => list_collaborations($ctx, $f), 'lookups' => lookups()]));
 }
 
 function collaboration_form_page(Ctx $ctx, ?int $id): string
@@ -412,18 +502,18 @@ function collaboration_form_page(Ctx $ctx, ?int $id): string
             if ($action === 'status' && $id) {
                 set_collaboration_status($ctx, $id, (string) req('status'));
                 flash('success', __('Status je promenjen.', 'crm-platforma'));
-                redirect(url("saradnje/$id"));
+                redirect(url("projekti/$id"));
             }
             $values = wp_unslash($_POST);
             if ($id) {
                 $values['client_id'] = $k['client_id'];
                 update_collaboration($ctx, $id, $values);
                 flash('success', __('Izmene su sačuvane.', 'crm-platforma'));
-                redirect(url("klijenti/{$k['client_id']}", ['tab' => 'saradnje']));
+                redirect(url("klijenti/{$k['client_id']}", ['tab' => 'projekti']));
             }
             create_collaboration($ctx, $values);
-            flash('success', __('Saradnja je dodata.', 'crm-platforma'));
-            redirect(url('klijenti/' . (int) $values['client_id'], ['tab' => 'saradnje']));
+            flash('success', __('Projekat je dodat.', 'crm-platforma'));
+            redirect(url('klijenti/' . (int) $values['client_id'], ['tab' => 'projekti']));
         } catch (AppError $e) {
             if ($e->kind !== 'invalid') {
                 throw $e;
@@ -433,9 +523,10 @@ function collaboration_form_page(Ctx $ctx, ?int $id): string
         }
     }
     $clients = $k ? [['id' => (int) $k['client_id'], 'name' => $k['client_name']]] : client_options($ctx);
-    return page($ctx, $k ? $k['title'] : __('Nova saradnja', 'crm-platforma'), view('collaboration-form', [
+
+    return page($ctx, $k ? $k['title'] : __('Novi projekat', 'crm-platforma'), view('collaboration-form', [
         'ctx' => $ctx, 'k' => $k, 'v' => $values, 'errors' => $errors, 'error' => $error, 'clients' => $clients, 'lookups' => lookups(),
-        'readonly' => $k && !$ctx->can('edit'),
+        'readonly' => $k && !$ctx->can('edit'), 'tasks' => $k ? list_tasks($ctx, ['status' => 'all', 'collaboration_id' => $id]) : [],
     ]));
 }
 
@@ -579,19 +670,154 @@ function admin_page(Ctx $ctx): string
             $errors = $e->details['fields'] ?? [];
         }
     }
-    $invite = get_transient('crm_invite_' . $ctx->user_id);
-    if ($invite) {
-        delete_transient('crm_invite_' . $ctx->user_id);
-    }
     $data = match ($tab) {
         'korisnici' => ['members' => list_members($ctx), 'requests' => list_members($ctx, 'pending'), 'invitations' => list_invitations($ctx),
-            'signup_link' => signup_link($ctx), 'invite' => $invite],
+            'signup_link' => signup_link($ctx), 'invite' => take_invite($ctx), 'client_accounts' => list_members($ctx, 'clients')],
         'usluge' => ['services' => list_services()],
         'sifarnici' => ['activities' => list_lookup('activity'), 'productions' => list_lookup('production')],
         'aktivnosti' => ['audit' => list_audit($ctx, null, max((int) query_arg('page'), 1)), 'page' => max((int) query_arg('page'), 1)],
     };
     return page($ctx, __('Administracija', 'crm-platforma'), view('admin', ['ctx' => $ctx, 'tab' => $tab, 'notice' => $notice, 'errors' => $errors,
         'request_count' => count_access_requests($ctx)] + $data));
+}
+
+// ---------- Zadaci i tim
+
+function tasks_page(Ctx $ctx): string
+{
+    if (is_post() && req('crm_action') === 'task_status') {
+        set_task_status($ctx, positive_int(req('id')) ?? 0, (string) req('status'));
+        flash('success', __('Status zadatka je promenjen.', 'crm-platforma'));
+        redirect((string) wp_get_referer() ?: url('zadaci'));
+    }
+    $f = ['status' => query_arg('status'), 'assignee_id' => $ctx->sees_all() ? query_arg('assignee_id') : '', 'q' => query_arg('q'),
+        'mine' => !$ctx->sees_all() ? '' : query_arg('moji')];
+    if ($f['mine']) {
+        $f['assignee_id'] = (string) $ctx->user_id;
+    }
+    return page($ctx, __('Zadaci', 'crm-platforma'), view('tasks', ['ctx' => $ctx, 'f' => $f, 'rows' => list_tasks($ctx, $f), 'lookups' => lookups()]));
+}
+
+function task_form_page(Ctx $ctx, ?int $id): string
+{
+    $task = $id ? get_task($ctx, $id) : null;
+    $editable = !$task || $ctx->sees_all() || (int) $task['created_by'] === $ctx->user_id;
+    $values = $task ?: ['assignee_id' => query_arg('izvrsilac') ?: $ctx->user_id, 'client_id' => query_arg('klijent'),
+        'collaboration_id' => query_arg('projekat'), 'priority' => 'normal', 'status' => 'open'];
+    $errors = [];
+    $error = '';
+    if (is_post()) {
+        try {
+            if (req('crm_action') === 'status' && $id) {
+                set_task_status($ctx, $id, (string) req('status'));
+                flash('success', __('Status zadatka je promenjen.', 'crm-platforma'));
+                redirect(url("zadaci/$id"));
+            }
+            $values = wp_unslash($_POST);
+            if ($id) {
+                update_task($ctx, $id, $values);
+                flash('success', __('Izmene su sačuvane.', 'crm-platforma'));
+            } else {
+                $id = create_task($ctx, $values);
+                flash('success', __('Zadatak je dodat.', 'crm-platforma'));
+            }
+            redirect(url("zadaci/$id"));
+        } catch (AppError $e) {
+            if ($e->kind !== 'invalid') {
+                throw $e;
+            }
+            $errors = $e->details['fields'] ?? [];
+            $error = $e->getMessage();
+        }
+    }
+    return page($ctx, $task ? $task['title'] : __('Novi zadatak', 'crm-platforma'), view('task-form', [
+        'ctx' => $ctx, 'task' => $task, 'v' => $values, 'errors' => $errors, 'error' => $error, 'editable' => $editable,
+        'clients' => client_options($ctx), 'projects' => list_collaborations($ctx), 'lookups' => lookups(),
+    ]));
+}
+
+function team_page(Ctx $ctx): string
+{
+    require_supervisor($ctx);
+    $notice = null;
+    if (is_post() && req('crm_action') === 'reassign') {
+        try {
+            $from = positive_int(req('from')) ?? 0;
+            $count = reassign_clients($ctx, $from, positive_int(req('to')) ?? 0, (bool) req('with_projects'));
+            flash('success', sprintf(__('Preneto klijenata: %d.', 'crm-platforma'), $count));
+            redirect(url('tim'));
+        } catch (AppError $e) {
+            if ($e->kind !== 'invalid') {
+                throw $e;
+            }
+            $notice = $e->getMessage();
+        }
+    }
+    return page($ctx, __('Tim', 'crm-platforma'), view('team', ['ctx' => $ctx, 'people' => team_overview($ctx), 'notice' => $notice]));
+}
+
+// ---------- Dokumenti i portal klijenta
+
+function document_download(Ctx $ctx, int $id): ?string
+{
+    $doc = open_document($ctx, $id);
+    $name = str_replace(['"', "\\", "\r", "\n"], '', $doc['original_name']);
+    $inline = in_array($doc['mime'], ['application/pdf', 'image/jpeg', 'image/png', 'image/webp'], true) && query_arg('prikaz') === '1';
+    header('Content-Type: ' . $doc['mime']);
+    header('Content-Disposition: ' . ($inline ? 'inline' : 'attachment') . '; filename="' . remove_accents($name) . '"; filename*=UTF-8\'\'' . rawurlencode($name));
+    header('Content-Length: ' . (int) $doc['size']);
+    header("Content-Security-Policy: default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    readfile($doc['path']);
+    return null;
+}
+
+function portal_home_page(Ctx $ctx): string
+{
+    $requests = array_values(array_filter(list_requests($ctx, $ctx->client_id), static fn($r) => in_array($r['status'], ['requested', 'rejected'], true)));
+    return page($ctx, __('Pregled', 'crm-platforma'), view('portal/home', ['ctx' => $ctx, 'client' => portal_client($ctx),
+        'projects' => portal_projects($ctx), 'requests' => $requests, 'counts' => portal_counts($ctx)]));
+}
+
+function portal_requests_page(Ctx $ctx): string
+{
+    $notice = null;
+    if (is_post() && req('crm_action') === 'submit') {
+        try {
+            submit_request_document($ctx, positive_int(req('id')) ?? 0, $_FILES['file'] ?? []);
+            flash('success', __('Dokument je poslat. Firma će ga pregledati.', 'crm-platforma'));
+            redirect(url('zahtevi'));
+        } catch (AppError $e) {
+            if ($e->kind !== 'invalid') {
+                throw $e;
+            }
+            $notice = $e->getMessage();
+        }
+    }
+    return page($ctx, __('Dokumentacija', 'crm-platforma'), view('portal/requests', ['ctx' => $ctx, 'notice' => $notice,
+        'requests' => list_requests($ctx, $ctx->client_id), 'documents' => list_documents($ctx, $ctx->client_id)]));
+}
+
+function portal_messages_page(Ctx $ctx): string
+{
+    $notice = null;
+    $errors = [];
+    $body = '';
+    if (is_post() && req('crm_action') === 'message') {
+        $body = (string) req('body');
+        try {
+            send_message($ctx, $ctx->client_id, $body, $_FILES['file'] ?? null, positive_int(req('collaboration_id')));
+            flash('success', __('Poruka je poslata.', 'crm-platforma'));
+            redirect(url('poruke'));
+        } catch (AppError $e) {
+            if ($e->kind !== 'invalid') {
+                throw $e;
+            }
+            $notice = $e->getMessage();
+            $errors = $e->details['fields'] ?? [];
+        }
+    }
+    return page($ctx, __('Poruke', 'crm-platforma'), view('portal/messages', ['ctx' => $ctx, 'notice' => $notice, 'errors' => $errors, 'body' => $body,
+        'messages' => list_messages($ctx, $ctx->client_id), 'projects' => portal_projects($ctx)]));
 }
 
 function settings_page(Ctx $ctx): string
@@ -623,7 +849,8 @@ function settings_page(Ctx $ctx): string
             $errors = $e->details['fields'] ?? [];
         }
     }
-    return page($ctx, __('Podešavanja', 'crm-platforma'), view('settings', ['ctx' => $ctx, 'settings' => get_settings(), 'notice' => $notice, 'errors' => $errors]));
+    return page($ctx, __('Podešavanja', 'crm-platforma'), view('settings', ['ctx' => $ctx, 'settings' => get_settings(), 'notice' => $notice, 'errors' => $errors,
+        'client' => $ctx->is_client() ? portal_client($ctx) : null]));
 }
 
 function change_password(Ctx $ctx, string $current, string $next, string $confirm): void

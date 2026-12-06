@@ -11,7 +11,7 @@ echo tabs([
     ['aktivnosti', __('Evidencija aktivnosti', 'crm-platforma'), url('administracija', ['tab' => 'aktivnosti'])],
 ], $tab);
 if ($notice) : ?><div class="mb-4"><?php echo alert('error', '', e($notice)); ?></div><?php endif;
-$default_access = ['role' => 'user', 'can_view' => 1, 'can_create' => 1, 'can_edit' => 1, 'can_export' => 0, 'can_view_sensitive' => 0];
+$default_access = ['role' => 'user', 'can_export' => 0, 'can_view_sensitive' => 0];
 
 if ($tab === 'korisnici') : ?>
   <div class="space-y-4">
@@ -57,13 +57,13 @@ if ($tab === 'korisnici') : ?>
     </section>
 
     <section class="<?php echo CARD; ?>">
-      <?php echo card_header(__('Korisnici', 'crm-platforma'), __('Uloge i dozvole u CRM-u.', 'crm-platforma')); ?>
+      <?php echo card_header(__('Zaposleni', 'crm-platforma'), __('Master je svaki administrator sajta. Supervizor vidi sve i dodeljuje zadatke; korisnik vidi samo svoje klijente, projekte i zadatke.', 'crm-platforma')); ?>
       <div class="overflow-x-auto"><table class="w-full min-w-max border-collapse text-left text-sm">
         <thead><tr><?php foreach ([__('Korisnik', 'crm-platforma'), __('Uloga', 'crm-platforma'), __('Dozvole', 'crm-platforma'), __('Status', 'crm-platforma'), __('Poslednja prijava', 'crm-platforma'), __('Akcije', 'crm-platforma')] as $h) : ?><th class="<?php echo TH; ?>"><?php echo e($h); ?></th><?php endforeach; ?></tr></thead>
         <tbody>
           <?php foreach ($members as $m) :
-              $granted = array_filter(permission_labels(), static fn($label, $p) => ($m['role'] === 'admin' && $p !== 'can_view_sensitive') || $m[$p], ARRAY_FILTER_USE_BOTH); ?>
-            <tr>
+              $granted = array_filter(permission_labels(), static fn($label, $p) => ($m['role'] === 'master' && $p === 'can_export') || $m[$p], ARRAY_FILTER_USE_BOTH); ?>
+            <tr data-member="<?php echo a($m['email']); ?>">
               <td class="<?php echo TD; ?>"><div class="font-medium"><?php echo e($m['name'] . ((int) $m['user_id'] === $ctx->user_id ? ' ' . __('(vi)', 'crm-platforma') : '')); ?></div><div class="text-xs text-slate-500"><?php echo e($m['email']); ?></div></td>
               <td class="<?php echo TD; ?>"><?php echo e(role_labels()[$m['role']]); ?></td>
               <td class="<?php echo TD; ?> max-w-xs whitespace-normal"><span class="flex flex-wrap gap-1"><?php echo implode('', array_map(static fn($l) => badge($l), $granted)); ?></span></td>
@@ -76,7 +76,7 @@ if ($tab === 'korisnici') : ?>
                     data-confirm-select="status" data-confirm-value="inactive" data-confirm="<?php echo a(__('Deaktivirati korisnika? Izgubiće pristup CRM-u.', 'crm-platforma')); ?>">
                     <?php echo form_fields('update_member'); ?><input type="hidden" name="user_id" value="<?php echo (int) $m['user_id']; ?>">
                     <?php echo view('partials/access-fields', ['prefix' => 'm-' . $m['user_id'], 'value' => $m]); ?>
-                    <?php echo field(__('Status naloga', 'crm-platforma'), 'm-status-' . $m['user_id'], select('status', ['active' => __('Aktivan', 'crm-platforma'), 'inactive' => __('Deaktiviran', 'crm-platforma')], $m['status'], ['id' => 'm-status-' . $m['user_id'], 'class' => 'sm:max-w-48'])); ?>
+                    <?php if ($m['role'] !== 'master') : echo field(__('Status naloga', 'crm-platforma'), 'm-status-' . $m['user_id'], select('status', ['active' => __('Aktivan', 'crm-platforma'), 'inactive' => __('Deaktiviran', 'crm-platforma')], $m['status'], ['id' => 'm-status-' . $m['user_id'], 'class' => 'sm:max-w-48'])); endif; ?>
                     <button type="submit" class="<?php echo btn('primary'); ?>"><?php echo e(__('Sačuvaj', 'crm-platforma')); ?></button>
                   </form>
                 </details>
@@ -88,7 +88,7 @@ if ($tab === 'korisnici') : ?>
     </section>
 
     <section class="<?php echo CARD; ?>">
-      <?php echo card_header(__('Pozovi novog korisnika', 'crm-platforma'), __('Korisnik dobija link na kojem sam postavlja lozinku.', 'crm-platforma')); ?>
+      <?php echo card_header(__('Pozovi zaposlenog', 'crm-platforma'), __('Dobija link na kojem sam postavlja lozinku. Klijente pozivate sa kartice klijenta (Komunikacija).', 'crm-platforma')); ?>
       <form method="post" class="space-y-3 p-4" novalidate>
         <?php echo form_fields('invite'); ?>
         <?php if ($invite) : echo alert($invite['mailed'] ? 'success' : 'warning', $invite['mailed'] ? __('Pozivnica je poslata emailom', 'crm-platforma') : __('Pozivnica je kreirana, ali email nije poslat', 'crm-platforma'),
@@ -113,11 +113,25 @@ if ($tab === 'korisnici') : ?>
         </table></div>
       <?php endif; ?>
     </section>
+    <section class="<?php echo CARD; ?>" data-client-accounts>
+      <?php echo card_header(__('Nalozi klijenata na portalu', 'crm-platforma'), __('Pristup se uključuje i isključuje na kartici klijenta, u odeljku Komunikacija.', 'crm-platforma'));
+      if ($client_accounts) : ?>
+        <div class="overflow-x-auto"><table class="w-full min-w-max border-collapse text-left text-sm">
+          <thead><tr><?php foreach ([__('Osoba', 'crm-platforma'), __('Klijent', 'crm-platforma'), __('Status', 'crm-platforma'), __('Poslednja prijava', 'crm-platforma')] as $h) : ?><th class="<?php echo TH; ?>"><?php echo e($h); ?></th><?php endforeach; ?></tr></thead>
+          <tbody><?php foreach ($client_accounts as $m) : ?><tr>
+            <td class="<?php echo TD; ?>"><div class="font-medium"><?php echo e($m['name']); ?></div><div class="text-xs text-slate-500"><?php echo e($m['email']); ?></div></td>
+            <td class="<?php echo TD; ?>"><a class="text-brand-700 hover:underline" href="<?php echo esc_url(url('klijenti/' . (int) $m['client_id'], ['tab' => 'komunikacija'])); ?>"><?php echo e($m['client_name']); ?></a></td>
+            <td class="<?php echo TD; ?>"><?php echo badge($m['status'] === 'active' ? __('Aktivan', 'crm-platforma') : __('Isključen', 'crm-platforma'), $m['status'] === 'active' ? 'green' : 'slate'); ?></td>
+            <td class="<?php echo TD; ?> whitespace-nowrap"><?php echo e(format_datetime($m['last_login'])); ?></td>
+          </tr><?php endforeach; ?></tbody>
+        </table></div>
+      <?php else : echo empty_state(__('Nijedan klijent još nema pristup portalu', 'crm-platforma')); endif; ?>
+    </section>
   </div>
 
 <?php elseif ($tab === 'usluge') : ?>
   <section class="<?php echo CARD; ?>">
-    <?php echo card_header(__('Katalog usluga', 'crm-platforma'), __('Usluge se ne brišu: deaktivirana usluga ostaje na postojećim saradnjama, ali se ne nudi za nove.', 'crm-platforma')); ?>
+    <?php echo card_header(__('Katalog usluga', 'crm-platforma'), __('Usluge se ne brišu: deaktivirana usluga ostaje na postojećim projektima, ali se ne nudi za nove.', 'crm-platforma')); ?>
     <details class="border-b border-slate-200 px-4 py-3" <?php echo $errors ? 'open' : ''; ?>>
       <summary class="<?php echo btn('primary'); ?> list-none"><?php echo e(__('Dodaj uslugu', 'crm-platforma')); ?></summary>
       <form method="post" class="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -130,7 +144,7 @@ if ($tab === 'korisnici') : ?>
     </details>
     <?php if ($services) : ?>
       <div class="overflow-x-auto"><table class="w-full min-w-max border-collapse text-left text-sm">
-        <thead><tr><th class="<?php echo TH; ?>"><?php echo e(__('Usluga', 'crm-platforma')); ?></th><th class="<?php echo TH; ?>"><?php echo e(__('Kategorija', 'crm-platforma')); ?></th><th class="<?php echo TH; ?> text-right"><?php echo e(__('Saradnji', 'crm-platforma')); ?></th><th class="<?php echo TH; ?>"><?php echo e(__('Status', 'crm-platforma')); ?></th><th class="<?php echo TH; ?>"><?php echo e(__('Akcije', 'crm-platforma')); ?></th></tr></thead>
+        <thead><tr><th class="<?php echo TH; ?>"><?php echo e(__('Usluga', 'crm-platforma')); ?></th><th class="<?php echo TH; ?>"><?php echo e(__('Kategorija', 'crm-platforma')); ?></th><th class="<?php echo TH; ?> text-right"><?php echo e(__('Projekata', 'crm-platforma')); ?></th><th class="<?php echo TH; ?>"><?php echo e(__('Status', 'crm-platforma')); ?></th><th class="<?php echo TH; ?>"><?php echo e(__('Akcije', 'crm-platforma')); ?></th></tr></thead>
         <tbody><?php foreach ($services as $s) : ?>
           <tr data-service="<?php echo a($s['name']); ?>">
             <td class="<?php echo TD; ?> max-w-md whitespace-normal"><div class="font-medium"><?php echo e($s['name']); ?></div><?php if ($s['description']) : ?><div class="text-xs text-slate-500"><?php echo e($s['description']); ?></div><?php endif; ?></td>
@@ -152,7 +166,7 @@ if ($tab === 'korisnici') : ?>
           </tr>
         <?php endforeach; ?></tbody>
       </table></div>
-    <?php else : echo empty_state(__('Katalog je prazan', 'crm-platforma'), __('Dodajte usluge koje firma pruža; saradnje se vezuju za njih.', 'crm-platforma')); endif; ?>
+    <?php else : echo empty_state(__('Katalog je prazan', 'crm-platforma'), __('Dodajte usluge koje firma pruža; projekti se vezuju za njih.', 'crm-platforma')); endif; ?>
   </section>
 
 <?php elseif ($tab === 'sifarnici') : ?>

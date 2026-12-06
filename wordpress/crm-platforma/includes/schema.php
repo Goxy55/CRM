@@ -33,21 +33,20 @@ function migrate(): void
 function migration_1(): void
 {
     $c = wpdb()->get_charset_collate();
-    $users = wpdb()->users;
     $statements = [
         "CREATE TABLE IF NOT EXISTS " . table('members') . " (
           user_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
-          role VARCHAR(10) NOT NULL DEFAULT 'user',
+          role VARCHAR(12) NOT NULL DEFAULT 'user',
           status VARCHAR(10) NOT NULL DEFAULT 'active',
-          can_view TINYINT(1) NOT NULL DEFAULT 1,
-          can_create TINYINT(1) NOT NULL DEFAULT 1,
-          can_edit TINYINT(1) NOT NULL DEFAULT 1,
           can_export TINYINT(1) NOT NULL DEFAULT 0,
           can_view_sensitive TINYINT(1) NOT NULL DEFAULT 0,
+          client_id BIGINT UNSIGNED NULL,
           created_at DATETIME NOT NULL,
           updated_at DATETIME NOT NULL,
           KEY status_idx (status),
-          CONSTRAINT crm_members_role CHECK (role IN ('admin', 'user')),
+          KEY client_idx (client_id),
+          CONSTRAINT crm_members_role CHECK (role IN ('master', 'supervisor', 'user', 'client')),
+          CONSTRAINT crm_members_client_role CHECK ((role = 'client') = (client_id IS NOT NULL)),
           CONSTRAINT crm_members_status CHECK (status IN ('active', 'inactive', 'pending'))
         ) ENGINE=InnoDB $c",
         "CREATE TABLE IF NOT EXISTS " . table('invitations') . " (
@@ -55,12 +54,10 @@ function migration_1(): void
           email VARCHAR(200) NOT NULL,
           first_name VARCHAR(80) NOT NULL,
           last_name VARCHAR(80) NOT NULL,
-          role VARCHAR(10) NOT NULL DEFAULT 'user',
-          can_view TINYINT(1) NOT NULL DEFAULT 1,
-          can_create TINYINT(1) NOT NULL DEFAULT 1,
-          can_edit TINYINT(1) NOT NULL DEFAULT 1,
+          role VARCHAR(12) NOT NULL DEFAULT 'user',
           can_export TINYINT(1) NOT NULL DEFAULT 0,
           can_view_sensitive TINYINT(1) NOT NULL DEFAULT 0,
+          client_id BIGINT UNSIGNED NULL,
           token_hash CHAR(64) NOT NULL UNIQUE,
           expires_at DATETIME NOT NULL,
           accepted_at DATETIME NULL,
@@ -126,6 +123,8 @@ function migration_1(): void
           CONSTRAINT crm_clients_responsible FOREIGN KEY (responsible_user_id) REFERENCES " . table('members') . " (user_id),
           CONSTRAINT crm_clients_linked FOREIGN KEY (linked_person_id) REFERENCES " . table('clients') . " (id)
         ) ENGINE=InnoDB $c",
+        // Nalog uloge „klijent“ vezan je za tačno jednog klijenta.
+        "ALTER TABLE " . table('members') . " ADD CONSTRAINT crm_members_client FOREIGN KEY (client_id) REFERENCES " . table('clients') . " (id)",
         "CREATE TABLE IF NOT EXISTS " . table('client_person') . " (
           client_id BIGINT UNSIGNED NOT NULL PRIMARY KEY,
           first_name VARCHAR(80) NOT NULL,
@@ -183,6 +182,81 @@ function migration_1(): void
           CONSTRAINT crm_collab_service FOREIGN KEY (service_id) REFERENCES " . table('services') . " (id),
           CONSTRAINT crm_collab_responsible FOREIGN KEY (responsible_user_id) REFERENCES " . table('members') . " (user_id)
         ) ENGINE=InnoDB $c",
+        "CREATE TABLE IF NOT EXISTS " . table('tasks') . " (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          title VARCHAR(200) NOT NULL,
+          description TEXT NULL,
+          assignee_id BIGINT UNSIGNED NOT NULL,
+          created_by BIGINT UNSIGNED NOT NULL,
+          client_id BIGINT UNSIGNED NULL,
+          collaboration_id BIGINT UNSIGNED NULL,
+          due_date DATE NULL,
+          priority VARCHAR(10) NOT NULL DEFAULT 'normal',
+          status VARCHAR(12) NOT NULL DEFAULT 'open',
+          completed_at DATETIME NULL,
+          created_at DATETIME NOT NULL,
+          updated_at DATETIME NOT NULL,
+          KEY assignee_idx (assignee_id, status),
+          KEY client_idx (client_id),
+          CONSTRAINT crm_tasks_status CHECK (status IN ('open', 'in_progress', 'done', 'cancelled')),
+          CONSTRAINT crm_tasks_priority CHECK (priority IN ('low', 'normal', 'high')),
+          CONSTRAINT crm_tasks_assignee FOREIGN KEY (assignee_id) REFERENCES " . table('members') . " (user_id),
+          CONSTRAINT crm_tasks_client FOREIGN KEY (client_id) REFERENCES " . table('clients') . " (id),
+          CONSTRAINT crm_tasks_collaboration FOREIGN KEY (collaboration_id) REFERENCES " . table('collaborations') . " (id)
+        ) ENGINE=InnoDB $c",
+        "CREATE TABLE IF NOT EXISTS " . table('messages') . " (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          client_id BIGINT UNSIGNED NOT NULL,
+          collaboration_id BIGINT UNSIGNED NULL,
+          author_id BIGINT UNSIGNED NOT NULL,
+          author_side VARCHAR(6) NOT NULL,
+          body TEXT NOT NULL,
+          read_at DATETIME NULL,
+          created_at DATETIME NOT NULL,
+          KEY client_idx (client_id, created_at),
+          CONSTRAINT crm_messages_side CHECK (author_side IN ('client', 'staff')),
+          CONSTRAINT crm_messages_client FOREIGN KEY (client_id) REFERENCES " . table('clients') . " (id),
+          CONSTRAINT crm_messages_collaboration FOREIGN KEY (collaboration_id) REFERENCES " . table('collaborations') . " (id)
+        ) ENGINE=InnoDB $c",
+        "CREATE TABLE IF NOT EXISTS " . table('document_requests') . " (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          client_id BIGINT UNSIGNED NOT NULL,
+          collaboration_id BIGINT UNSIGNED NULL,
+          title VARCHAR(200) NOT NULL,
+          description TEXT NULL,
+          due_date DATE NULL,
+          status VARCHAR(12) NOT NULL DEFAULT 'requested',
+          review_note TEXT NULL,
+          requested_by BIGINT UNSIGNED NOT NULL,
+          reviewed_by BIGINT UNSIGNED NULL,
+          created_at DATETIME NOT NULL,
+          updated_at DATETIME NOT NULL,
+          KEY client_idx (client_id, status),
+          CONSTRAINT crm_requests_status CHECK (status IN ('requested', 'submitted', 'accepted', 'rejected')),
+          CONSTRAINT crm_requests_client FOREIGN KEY (client_id) REFERENCES " . table('clients') . " (id),
+          CONSTRAINT crm_requests_collaboration FOREIGN KEY (collaboration_id) REFERENCES " . table('collaborations') . " (id)
+        ) ENGINE=InnoDB $c",
+        "CREATE TABLE IF NOT EXISTS " . table('documents') . " (
+          id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          client_id BIGINT UNSIGNED NOT NULL,
+          request_id BIGINT UNSIGNED NULL,
+          message_id BIGINT UNSIGNED NULL,
+          uploaded_by BIGINT UNSIGNED NOT NULL,
+          uploader_side VARCHAR(6) NOT NULL,
+          visible_to_client TINYINT(1) NOT NULL DEFAULT 1,
+          original_name VARCHAR(200) NOT NULL,
+          stored_name VARCHAR(80) NOT NULL UNIQUE,
+          mime VARCHAR(100) NOT NULL,
+          size INT UNSIGNED NOT NULL,
+          sha256 CHAR(64) NOT NULL,
+          created_at DATETIME NOT NULL,
+          KEY client_idx (client_id, created_at),
+          KEY request_idx (request_id),
+          CONSTRAINT crm_documents_side CHECK (uploader_side IN ('client', 'staff')),
+          CONSTRAINT crm_documents_client FOREIGN KEY (client_id) REFERENCES " . table('clients') . " (id),
+          CONSTRAINT crm_documents_request FOREIGN KEY (request_id) REFERENCES " . table('document_requests') . " (id),
+          CONSTRAINT crm_documents_message FOREIGN KEY (message_id) REFERENCES " . table('messages') . " (id)
+        ) ENGINE=InnoDB $c",
         "CREATE TABLE IF NOT EXISTS " . table('audit') . " (
           id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
           user_id BIGINT UNSIGNED NULL,
@@ -232,7 +306,7 @@ function migration_1(): void
 function plugin_tables(): array
 {
     return [
-        'audit', 'collaborations', 'client_productions', 'client_farm', 'client_business', 'client_person', 'clients',
+        'audit', 'documents', 'document_requests', 'messages', 'tasks', 'collaborations', 'client_productions', 'client_farm', 'client_business', 'client_person', 'clients',
         'services', 'productions', 'activities', 'invitations', 'login_attempts', 'members',
     ];
 }

@@ -111,7 +111,7 @@ function save_lookup(Ctx $ctx, string $kind, ?int $id, ?string $name, ?bool $act
 /** Šifarnici za formulare i filtere. */
 function lookups(): array
 {
-    $members = rows('SELECT user_id, status FROM ' . table('members') . " WHERE status <> 'pending'");
+    $members = rows('SELECT user_id, status FROM ' . table('members') . " WHERE status <> 'pending' AND role IN ('master', 'supervisor', 'user')");
     $people = array_map(static fn($m) => ['id' => (int) $m['user_id'], 'name' => user_name((int) $m['user_id']), 'active' => $m['status'] === 'active'], $members);
     usort($people, static fn($a, $b) => strcoll($a['name'], $b['name']));
     return [

@@ -17,23 +17,32 @@ const LOCK_MAX_FAILURES = 8;
 const MAX_REQUESTS_PER_HOUR = 30;
 const MAX_PENDING = 200;
 
-/** @return array<string,bool> Dozvole iz formulara. */
+/** @return array{role: string, can_export: bool, can_view_sensitive: bool} Uloga i dozvole iz formulara (samo uloge zaposlenih). */
 function access_input(array $in): array
 {
-    $role = ($in['role'] ?? 'user') === 'admin' ? 'admin' : 'user';
-    $access = ['role' => $role];
-    foreach (PERMISSIONS as $p) {
-        $access[$p] = !empty($in[$p]);
+    $role = (string) ($in['role'] ?? 'user');
+    if (!in_array($role, STAFF_ROLES, true)) {
+        throw invalid(__('Nepoznata uloga.', 'crm-platforma'));
     }
-    return $access;
+    return ['role' => $role, 'can_export' => !empty($in['can_export']), 'can_view_sensitive' => !empty($in['can_view_sensitive'])];
 }
 
-/** @return array<int,array<string,mixed>> */
-function list_members(Ctx $ctx, string $status = 'members'): array
+/**
+ * Članovi po grupi: 'staff' (master, supervizor, korisnik), 'pending' (zahtevi
+ * za pristup) ili 'clients' (nalozi klijenata na portalu).
+ *
+ * @return array<int,array<string,mixed>>
+ */
+function list_members(Ctx $ctx, string $group = 'staff'): array
 {
-    require_admin($ctx);
-    $where = $status === 'pending' ? "m.status = 'pending'" : "m.status <> 'pending'";
-    $rows = rows('SELECT m.* FROM ' . table('members') . " m WHERE $where ORDER BY m.status, m.created_at");
+    $group === 'staff' ? require_supervisor($ctx) : require_admin($ctx);
+    $where = match ($group) {
+        'pending' => "m.status = 'pending'",
+        'clients' => "m.role = 'client' AND m.status <> 'pending'",
+        default => "m.status <> 'pending' AND m.role IN ('master', 'supervisor', 'user')",
+    };
+    $rows = rows('SELECT m.*, c.display_name AS client_name FROM ' . table('members') . ' m LEFT JOIN ' . table('clients') . " c ON c.id = m.client_id
+                  WHERE $where ORDER BY m.status, m.created_at");
     $result = [];
     foreach ($rows as $m) {
         $user = get_userdata((int) $m['user_id']);
@@ -43,41 +52,35 @@ function list_members(Ctx $ctx, string $status = 'members'): array
         $m['name'] = user_name((int) $m['user_id']);
         $m['email'] = $user->user_email;
         $m['last_login'] = get_user_meta((int) $m['user_id'], 'crm_last_login', true) ?: null;
+        $m['site_admin'] = is_site_admin((int) $m['user_id']);
         $result[] = $m;
     }
-    if ($status !== 'pending') {
-        usort($result, static fn($a, $b) => [$a['status'], $a['name']] <=> [$b['status'], $b['name']]);
+    if ($group !== 'pending') {
+        $order = ['master' => 0, 'supervisor' => 1, 'user' => 2, 'client' => 3];
+        usort($result, static fn($a, $b) => [$a['status'], $order[$a['role']] ?? 9, $a['name']] <=> [$b['status'], $order[$b['role']] ?? 9, $b['name']]);
     }
     return $result;
 }
 
+/** Uloga, dozvole i status zaposlenog. Uloga administratora sajta (master) menja se samo u WordPress-u. */
 function update_member(Ctx $ctx, int $user_id, array $in): void
 {
     require_admin($ctx);
-    $next = access_input($in);
+    $before = row('SELECT * FROM ' . table('members') . " WHERE user_id = ? AND status <> 'pending' AND role IN ('master', 'supervisor', 'user')", [$user_id]);
+    if (!$before) {
+        throw not_found(__('Korisnik nije član.', 'crm-platforma'));
+    }
     $status = ($in['status'] ?? 'active') === 'inactive' ? 'inactive' : 'active';
-    tx(static function () use ($ctx, $user_id, $next, $status) {
-        $members = rows('SELECT * FROM ' . table('members') . " WHERE status <> 'pending' FOR UPDATE");
-        $before = null;
-        foreach ($members as $m) {
-            if ((int) $m['user_id'] === $user_id) {
-                $before = $m;
-            }
-        }
-        if (!$before) {
-            throw not_found(__('Korisnik nije član.', 'crm-platforma'));
-        }
-        $was_admin = $before['role'] === 'admin' && $before['status'] === 'active';
-        $stays_admin = $next['role'] === 'admin' && $status === 'active';
-        $others = array_filter($members, static fn($m) => (int) $m['user_id'] !== $user_id && $m['role'] === 'admin' && $m['status'] === 'active');
-        if ($was_admin && !$stays_admin && !$others) {
-            throw invalid(__('CRM mora imati bar jednog aktivnog administratora.', 'crm-platforma'));
-        }
-        exec_sql('UPDATE ' . table('members') . ' SET role = ?, status = ?, can_view = ?, can_create = ?, can_edit = ?, can_export = ?,
-                  can_view_sensitive = ?, updated_at = ? WHERE user_id = ?', [
-            $next['role'], $status, $next['can_view'], $next['can_create'], $next['can_edit'], $next['can_export'],
-            $next['can_view_sensitive'], now(), $user_id,
-        ]);
+    if (is_site_admin($user_id)) {
+        // Masteru se menjaju samo dodatne dozvole (npr. JMBG); uloga i status ostaju.
+        $next = ['role' => 'master', 'can_export' => true, 'can_view_sensitive' => !empty($in['can_view_sensitive'])];
+        $status = 'active';
+    } else {
+        $next = access_input($in);
+    }
+    tx(static function () use ($ctx, $user_id, $next, $status, $before) {
+        exec_sql('UPDATE ' . table('members') . ' SET role = ?, status = ?, can_export = ?, can_view_sensitive = ?, updated_at = ? WHERE user_id = ?',
+            [$next['role'], $status, $next['can_export'], $next['can_view_sensitive'], now(), $user_id]);
         $name = user_name($user_id);
         $changes = [];
         if ($before['role'] !== $next['role']) {
@@ -135,10 +138,9 @@ function password_error(string $password): ?string
 
 // ---------- Pozivnice
 
-/** @return array{id: int, link: string, mailed: bool} */
-function invite_user(Ctx $ctx, array $in): array
+/** @return array{email: string, first_name: string, last_name: string} */
+function person_input(array $in): array
 {
-    require_admin($ctx);
     $e = [];
     $email = strtolower(text_field($in, 'email', 200, $e));
     if (!is_email($email)) {
@@ -155,52 +157,72 @@ function invite_user(Ctx $ctx, array $in): array
     if ($e) {
         throw invalid(__('Proverite označena polja.', 'crm-platforma'), $e);
     }
-    $existing = get_user_by('email', $email);
+    return ['email' => $email, 'first_name' => $first, 'last_name' => $last];
+}
+
+/**
+ * Upis pozivnice i slanje poruke; token se čuva samo kao otisak.
+ *
+ * @return array{id: int, link: string, mailed: bool}
+ */
+function create_invitation(Ctx $ctx, array $person, array $access, ?int $client_id, string $summary): array
+{
+    $existing = get_user_by('email', $person['email']);
     if ($existing) {
         $status = val('SELECT status FROM ' . table('members') . ' WHERE user_id = ?', [$existing->ID]);
         if ($status === 'pending') {
             throw conflict(__('Ova osoba je već zatražila pristup. Odobrite zahtev u listi zahteva za pristup.', 'crm-platforma'));
         }
-        if ($status) {
-            throw conflict(__('Korisnik sa ovom email adresom je već član.', 'crm-platforma'));
+        if ($status || is_site_admin((int) $existing->ID)) {
+            throw conflict(__('Korisnik sa ovom email adresom već ima nalog u CRM-u.', 'crm-platforma'));
         }
     }
-    $access = access_input($in);
     $token = random_token();
-    $id = tx(static function () use ($ctx, $email, $first, $last, $access, $token) {
-        exec_sql('UPDATE ' . table('invitations') . ' SET revoked_at = ? WHERE email = ? AND accepted_at IS NULL AND revoked_at IS NULL', [now(), $email]);
-        $id = insert('invitations', [
-            'email' => $email, 'first_name' => $first, 'last_name' => $last, 'role' => $access['role'],
-            'can_view' => $access['can_view'], 'can_create' => $access['can_create'], 'can_edit' => $access['can_edit'],
-            'can_export' => $access['can_export'], 'can_view_sensitive' => $access['can_view_sensitive'],
+    $id = tx(static function () use ($ctx, $person, $access, $client_id, $token, $summary) {
+        exec_sql('UPDATE ' . table('invitations') . ' SET revoked_at = ? WHERE email = ? AND accepted_at IS NULL AND revoked_at IS NULL', [now(), $person['email']]);
+        $id = insert('invitations', $person + [
+            'role' => $access['role'], 'can_export' => $access['can_export'], 'can_view_sensitive' => $access['can_view_sensitive'], 'client_id' => $client_id,
             'token_hash' => token_hash($token), 'expires_at' => wp_date('Y-m-d H:i:s', time() + INVITE_DAYS * DAY_IN_SECONDS),
             'created_by' => $ctx->user_id, 'created_at' => now(),
         ]);
-        audit($ctx->user_id, 'member.invited', 'invitation', $id, null, "Poslata pozivnica: $first $last (" . role_labels()[$access['role']] . ')');
+        audit($ctx->user_id, 'member.invited', 'invitation', $id, $client_id, $summary);
         return $id;
     });
     $link = url('pozivnica/' . $token);
     $org = get_settings()['name'];
-    $mailed = wp_mail($email, sprintf('Pozivnica za CRM — %s', $org),
-        "Poštovani $first,\n\npozvani ste da koristite CRM firme „{$org}“.\n\nNalog aktivirate na sledećoj adresi (važi " . INVITE_DAYS . " dana):\n$link\n");
+    $intro = $client_id ? "firma „{$org}“ vas poziva na svoj portal za klijente, gde pratite svoje projekte, šaljete dokumentaciju i poruke."
+        : "pozvani ste da koristite CRM firme „{$org}“.";
+    $mailed = wp_mail($person['email'], sprintf('Pozivnica — %s', $org),
+        "Poštovani {$person['first_name']},\n\n$intro\n\nNalog aktivirate na sledećoj adresi (važi " . INVITE_DAYS . " dana):\n$link\n");
     return ['id' => $id, 'link' => $link, 'mailed' => (bool) $mailed];
 }
 
-/** @return array<int,array<string,mixed>> */
-function list_invitations(Ctx $ctx): array
+/** Poziv zaposlenom (supervizor ili korisnik); samo master. */
+function invite_user(Ctx $ctx, array $in): array
 {
     require_admin($ctx);
-    return rows('SELECT id, email, first_name, last_name, role, expires_at, expires_at < ? AS expired FROM ' . table('invitations') . '
-                 WHERE accepted_at IS NULL AND revoked_at IS NULL ORDER BY created_at DESC', [now()]);
+    $person = person_input($in);
+    $access = access_input($in);
+    return create_invitation($ctx, $person, $access, null,
+        "Poslata pozivnica: {$person['first_name']} {$person['last_name']} (" . role_labels()[$access['role']] . ')');
+}
+
+/** @return array<int,array<string,mixed>> */
+function list_invitations(Ctx $ctx, ?int $client_id = null): array
+{
+    $client_id ? get_client_for_portal_admin($ctx, $client_id) : require_admin($ctx);
+    return rows('SELECT id, email, first_name, last_name, role, client_id, expires_at, expires_at < ? AS expired FROM ' . table('invitations') . '
+                 WHERE accepted_at IS NULL AND revoked_at IS NULL AND ' . ($client_id ? 'client_id = ?' : 'client_id IS NULL') . ' ORDER BY created_at DESC',
+        $client_id ? [now(), $client_id] : [now()]);
 }
 
 function revoke_invitation(Ctx $ctx, int $id): void
 {
-    require_admin($ctx);
-    if (!exec_sql('UPDATE ' . table('invitations') . ' SET revoked_at = ? WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL', [now(), $id])) {
-        throw not_found(__('Pozivnica nije pronađena.', 'crm-platforma'));
-    }
-    audit($ctx->user_id, 'member.invitation_revoked', 'invitation', $id, null, 'Povučena pozivnica');
+    $inv = row('SELECT client_id FROM ' . table('invitations') . ' WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL', [$id])
+        ?? throw not_found(__('Pozivnica nije pronađena.', 'crm-platforma'));
+    $inv['client_id'] ? get_client_for_portal_admin($ctx, (int) $inv['client_id']) : require_admin($ctx);
+    exec_sql('UPDATE ' . table('invitations') . ' SET revoked_at = ? WHERE id = ?', [now(), $id]);
+    audit($ctx->user_id, 'member.invitation_revoked', 'invitation', $id, $inv['client_id'] ? (int) $inv['client_id'] : null, 'Povučena pozivnica');
 }
 
 /** @return array<string,mixed>|null Važeća pozivnica za token, inače null. */
@@ -219,25 +241,26 @@ function find_invitation(string $token): ?array
 /** Novi korisnik postavlja lozinku; postojeći nalog samo dobija članstvo. */
 function accept_invitation(string $token, string $password = ''): string
 {
-    $inv = find_invitation($token) ?? throw invalid(__('Pozivnica nije važeća ili je istekla. Zatražite novu od administratora.', 'crm-platforma'));
+    $inv = find_invitation($token) ?? throw invalid(__('Pozivnica nije važeća ili je istekla. Zatražite novu od firme.', 'crm-platforma'));
     $user = get_user_by('email', $inv['email']);
     if (!$user && ($error = password_error($password))) {
         throw invalid($error, ['password' => $error]);
     }
-    return tx(static function () use ($inv, $user, $password, $token) {
+    return tx(static function () use ($inv, $user, $password) {
         $locked = row('SELECT id FROM ' . table('invitations') . ' WHERE id = ? AND accepted_at IS NULL FOR UPDATE', [$inv['id']]);
         if (!$locked) {
             throw invalid(__('Pozivnica je već iskorišćena.', 'crm-platforma'));
         }
         $user_id = $user ? (int) $user->ID : create_wp_user($inv['email'], $inv['first_name'], $inv['last_name'], $password);
-        exec_sql('INSERT INTO ' . table('members') . ' (user_id, role, status, can_view, can_create, can_edit, can_export, can_view_sensitive, created_at, updated_at)
-                  VALUES (?, ?, \'active\', ?, ?, ?, ?, ?, ?, ?)
-                  ON DUPLICATE KEY UPDATE role = VALUES(role), status = \'active\', can_view = VALUES(can_view), can_create = VALUES(can_create),
-                    can_edit = VALUES(can_edit), can_export = VALUES(can_export), can_view_sensitive = VALUES(can_view_sensitive), updated_at = VALUES(updated_at)', [
-            $user_id, $inv['role'], $inv['can_view'], $inv['can_create'], $inv['can_edit'], $inv['can_export'], $inv['can_view_sensitive'], now(), now(),
+        exec_sql('INSERT INTO ' . table('members') . ' (user_id, role, status, can_export, can_view_sensitive, client_id, created_at, updated_at)
+                  VALUES (?, ?, \'active\', ?, ?, ?, ?, ?)
+                  ON DUPLICATE KEY UPDATE role = VALUES(role), status = \'active\', can_export = VALUES(can_export),
+                    can_view_sensitive = VALUES(can_view_sensitive), client_id = VALUES(client_id), updated_at = VALUES(updated_at)', [
+            $user_id, $inv['role'], $inv['can_export'], $inv['can_view_sensitive'], $inv['client_id'], now(), now(),
         ]);
         exec_sql('UPDATE ' . table('invitations') . ' SET accepted_at = ? WHERE id = ?', [now(), $inv['id']]);
-        audit($user_id, 'member.joined', 'member', $user_id, null, "{$inv['first_name']} {$inv['last_name']} je prihvatio/la pozivnicu (" . role_labels()[$inv['role']] . ')');
+        audit($user_id, 'member.joined', 'member', $user_id, $inv['client_id'] ? (int) $inv['client_id'] : null,
+            "{$inv['first_name']} {$inv['last_name']} je prihvatio/la pozivnicu (" . role_labels()[$inv['role']] . ')');
         return $inv['email'];
     });
 }
@@ -334,8 +357,8 @@ function request_access(string $token, array $in): void
     tx(static function () use ($user, $email, $first, $last, $password) {
         $user_id = $user ? (int) $user->ID : create_wp_user($email, $first, $last, $password);
         insert('members', [
-            'user_id' => $user_id, 'role' => 'user', 'status' => 'pending', 'can_view' => 0, 'can_create' => 0, 'can_edit' => 0,
-            'can_export' => 0, 'can_view_sensitive' => 0, 'created_at' => now(), 'updated_at' => now(),
+            'user_id' => $user_id, 'role' => 'user', 'status' => 'pending', 'can_export' => 0, 'can_view_sensitive' => 0,
+            'created_at' => now(), 'updated_at' => now(),
         ]);
         audit($user_id, 'member.requested', 'member', $user_id, null, "Zahtev za pristup: $first $last");
     });
@@ -345,8 +368,7 @@ function request_access(string $token, array $in): void
 function notify_admins_about_request(string $name): void
 {
     $org = get_settings()['name'];
-    foreach (rows('SELECT user_id FROM ' . table('members') . " WHERE role = 'admin' AND status = 'active'") as $admin) {
-        $user = get_userdata((int) $admin['user_id']);
+    foreach (get_users(['capability' => 'manage_options']) as $user) {
         if ($user) {
             wp_mail($user->user_email, "CRM — novi zahtev za pristup ($org)",
                 "$name je zatražio/la pristup CRM-u firme „{$org}“.\n\nZahtev pregledajte i odobrite ili odbijte:\n" . url('administracija') . "\n");
@@ -364,21 +386,14 @@ function approve_access_request(Ctx $ctx, int $user_id, array $in): void
     require_admin($ctx);
     $g = access_input($in);
     tx(static function () use ($ctx, $user_id, $g) {
-        $updated = exec_sql('UPDATE ' . table('members') . " SET status = 'active', role = ?, can_view = ?, can_create = ?, can_edit = ?,
-                  can_export = ?, can_view_sensitive = ?, updated_at = ? WHERE user_id = ? AND status = 'pending'", [
-            $g['role'], $g['can_view'], $g['can_create'], $g['can_edit'], $g['can_export'], $g['can_view_sensitive'], now(), $user_id,
-        ]);
+        $updated = exec_sql('UPDATE ' . table('members') . " SET status = 'active', role = ?, can_export = ?, can_view_sensitive = ?, updated_at = ?
+                  WHERE user_id = ? AND status = 'pending'", [$g['role'], $g['can_export'], $g['can_view_sensitive'], now(), $user_id]);
         if (!$updated) {
             throw not_found(__('Zahtev nije pronađen ili je već obrađen.', 'crm-platforma'));
         }
-        $granted = [];
-        foreach (PERMISSIONS as $p) {
-            if (($g['role'] === 'admin' && $p !== 'can_view_sensitive') || $g[$p]) {
-                $granted[] = permission_labels()[$p];
-            }
-        }
+        $granted = array_map(static fn($p) => permission_labels()[$p], array_values(array_filter(PERMISSIONS, static fn($p) => $g[$p])));
         audit($ctx->user_id, 'member.approved', 'member', $user_id, null,
-            'Odobren pristup: ' . user_name($user_id) . ' (' . role_labels()[$g['role']] . '; ' . ($granted ? implode(', ', $granted) : 'bez dozvola') . ')', $g);
+            'Odobren pristup: ' . user_name($user_id) . ' (' . role_labels()[$g['role']] . ($granted ? '; ' . implode(', ', $granted) : '') . ')', $g);
     });
 }
 

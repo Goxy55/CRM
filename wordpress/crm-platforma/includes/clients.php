@@ -35,8 +35,8 @@ function with_responsible(array $rows): array
 function list_clients(Ctx $ctx, array $f = []): array
 {
     require_perm($ctx, 'view');
-    $where = ['1 = 1'];
-    $params = [];
+    [$scope, $params] = client_scope($ctx);
+    $where = [$scope];
     $terms = array_slice(preg_split('/\s+/', trim((string) ($f['q'] ?? '')), -1, PREG_SPLIT_NO_EMPTY), 0, 8);
     foreach ($terms as $term) {
         $p = like($term);
@@ -116,8 +116,8 @@ function get_client(Ctx $ctx, int $id): array
          LEFT JOIN ' . table('client_person') . ' pd ON pd.client_id = c.id
          LEFT JOIN ' . table('client_business') . ' bd ON bd.client_id = c.id
          LEFT JOIN ' . table('client_farm') . ' h ON h.client_id = c.id
-         WHERE c.id = ?',
-        [$id],
+         WHERE c.id = ? AND ' . client_scope($ctx)[0],
+        array_merge([$id], client_scope($ctx)[1]),
     );
     if (!$client) {
         throw not_found(__('Klijent nije pronađen.', 'crm-platforma'));
@@ -170,9 +170,16 @@ function find_duplicates(array $input, ?int $exclude = null): array
     return $matches;
 }
 
-function guard_duplicates(array $input, bool $confirmed, ?int $exclude = null): void
+function guard_duplicates(array $input, bool $confirmed, ?int $exclude = null, ?Ctx $ctx = null): void
 {
     $matches = find_duplicates($input, $exclude);
+    // Klijent drugog korisnika se ne otkriva: samo informacija da postoji.
+    foreach ($matches as &$m) {
+        if ($ctx && !client_visible($ctx, $m['client_id'])) {
+            $m = ['field' => $m['field'], 'blocking' => $m['blocking'], 'client_id' => 0, 'display_name' => __('klijent drugog korisnika', 'crm-platforma')];
+        }
+    }
+    unset($m);
     $blocking = array_values(array_filter($matches, static fn($m) => $m['blocking']));
     if ($blocking) {
         throw conflict(__('Klijent sa istim identifikatorom već postoji.', 'crm-platforma'), ['blocking' => true, 'matches' => $blocking]);
@@ -189,8 +196,7 @@ function check_references(array $input, ?array $before = null): void
         throw invalid(__('Izabrana delatnost ne postoji.', 'crm-platforma'), ['activity_id' => __('Neispravan izbor.', 'crm-platforma')]);
     }
     $responsible = $input['responsible_user_id'];
-    if ($responsible && $responsible !== ($before['responsible_user_id'] ?? null)
-        && !val('SELECT 1 FROM ' . table('members') . " WHERE user_id = ? AND status = 'active'", [$responsible])) {
+    if ($responsible && $responsible !== (int) ($before['responsible_user_id'] ?? 0) && !is_active_staff($responsible)) {
         throw invalid(__('Odgovorna osoba mora biti aktivan korisnik.', 'crm-platforma'), ['responsible_user_id' => __('Neispravan izbor.', 'crm-platforma')]);
     }
     if ($input['linked_person_id']) {
@@ -267,13 +273,17 @@ function create_client(Ctx $ctx, array $raw, bool $confirm_duplicates = false, s
     require_perm($ctx, 'create');
     $input = validate_client($raw);
     check_jmbg_permission($ctx, $input);
+    // Klijent koga unese korisnik je njegov; vlasnika menjaju supervizor i master.
+    if (!$ctx->sees_all()) {
+        $input['responsible_user_id'] = $ctx->user_id;
+    }
     return tx(static fn() => insert_client($ctx, $input, $confirm_duplicates, $source));
 }
 
 /** Upis normalizovanog zapisa unutar postojeće transakcije (koristi ga i uvoz). */
 function insert_client(Ctx $ctx, array $input, bool $confirm_duplicates, string $source = 'form'): int
 {
-    guard_duplicates($input, $confirm_duplicates);
+    guard_duplicates($input, $confirm_duplicates, null, $ctx);
     check_references($input);
     try {
         $id = insert('clients', [
@@ -307,11 +317,14 @@ function update_client(Ctx $ctx, int $id, array $raw, bool $confirm_duplicates =
     $input = validate_client($raw);
     check_jmbg_permission($ctx, $input);
     $before = get_client($ctx, $id);
+    if (!$ctx->sees_all()) {
+        $input['responsible_user_id'] = $before['responsible_user_id'] ? (int) $before['responsible_user_id'] : null;
+    }
     if ($before['has_jmbg'] && $input['jmbg'] === '' && !$ctx->can('sensitive')) {
         throw invalid(__('Ova izmena bi uklonila JMBG, za šta je potrebna posebna dozvola.', 'crm-platforma'));
     }
     tx(static function () use ($ctx, $id, $input, $before, $confirm_duplicates) {
-        guard_duplicates($input, $confirm_duplicates, $id);
+        guard_duplicates($input, $confirm_duplicates, $id, $ctx);
         check_references($input, $before);
         try {
             exec_sql('UPDATE ' . table('clients') . ' SET type = ?, display_name = ?, status = ?, activity_id = ?, responsible_user_id = ?,
@@ -351,7 +364,8 @@ function update_client(Ctx $ctx, int $id, array $raw, bool $confirm_duplicates =
                 "Status klijenta: {$labels[$before['status']]} → {$labels[$input['status']]}", ['from' => $before['status'], 'to' => $input['status']]);
         }
         if ((int) $before['responsible_user_id'] !== (int) $input['responsible_user_id']) {
-            audit($ctx->user_id, 'client.responsible_changed', 'client', $id, $id, 'Promenjena odgovorna osoba klijenta',
+            audit($ctx->user_id, 'client.responsible_changed', 'client', $id, $id,
+                'Promenjen vlasnik klijenta: ' . ($before['responsible_name'] ?: 'niko') . ' → ' . ($input['responsible_user_id'] ? user_name($input['responsible_user_id']) : 'niko'),
                 ['from' => $before['responsible_user_id'], 'to' => $input['responsible_user_id']]);
         }
     });
@@ -379,6 +393,7 @@ function set_client_status(Ctx $ctx, int $id, string $status): void
 function reveal_jmbg(Ctx $ctx, int $id): string
 {
     require_perm($ctx, 'sensitive');
+    get_client($ctx, $id);
     $stored = val('SELECT jmbg_ciphertext FROM ' . table('client_person') . ' WHERE client_id = ?', [$id]);
     if (!$stored) {
         throw not_found(__('JMBG nije upisan za ovog klijenta.', 'crm-platforma'));
@@ -391,6 +406,7 @@ function reveal_jmbg(Ctx $ctx, int $id): string
 function client_options(Ctx $ctx, ?string $type = null): array
 {
     require_perm($ctx, 'view');
-    $rows = rows("SELECT id, display_name AS name FROM " . table('clients') . " WHERE status <> 'archived' AND (? IS NULL OR type = ?) ORDER BY display_name LIMIT 2000", [$type, $type]);
+    [$scope, $params] = client_scope($ctx);
+    $rows = rows("SELECT c.id, c.display_name AS name FROM " . table('clients') . " c WHERE c.status <> 'archived' AND (? IS NULL OR c.type = ?) AND $scope ORDER BY c.display_name LIMIT 2000", array_merge([$type, $type], $params));
     return array_map(static fn($r) => ['id' => (int) $r['id'], 'name' => $r['name']], $rows);
 }

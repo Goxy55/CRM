@@ -15,9 +15,11 @@ final class ReportsTest extends TestCase
     public static function setUpBeforeClass(): void
     {
         // Izveštaji broje sve klijente, pa ova klasa kreće od prazne evidencije.
-        foreach (['collaborations', 'client_productions', 'client_farm', 'client_business', 'client_person'] as $t) {
+        exec_sql('DELETE FROM ' . table('members') . " WHERE role = 'client'");
+        foreach (['documents', 'document_requests', 'messages', 'tasks', 'collaborations', 'client_productions', 'client_farm', 'client_business', 'client_person'] as $t) {
             exec_sql('DELETE FROM ' . table($t));
         }
+        exec_sql('DELETE FROM ' . table('invitations') . ' WHERE client_id IS NOT NULL');
         exec_sql('UPDATE ' . table('clients') . ' SET linked_person_id = NULL');
         exec_sql('DELETE FROM ' . table('clients'));
         self::$member = member(['can_export' => 0]);

@@ -19,7 +19,7 @@ define('CRM_PLATFORMA_DIR', plugin_dir_path(__FILE__));
 
 foreach ([
     'core', 'domain', 'schema', 'context', 'audit', 'crypto', 'validation', 'settings', 'clients',
-    'collaborations', 'catalog', 'users', 'dashboard', 'reports', 'exports', 'import', 'ui', 'router', 'admin',
+    'collaborations', 'catalog', 'users', 'tasks', 'team', 'portal', 'dashboard', 'reports', 'exports', 'import', 'ui', 'router', 'admin',
 ] as $crm_file) {
     require_once CRM_PLATFORMA_DIR . "includes/{$crm_file}.php";
 }

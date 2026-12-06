@@ -27,7 +27,7 @@ final class CollaborationsTest extends TestCase
 
     public function test_klijent_ima_vise_saradnji_sa_nezavisnim_statusima(): void
     {
-        $user = member();
+        $user = supervisor();
         $before = dashboard(admin())['kpis']['active_collaborations'];
         create_collaboration($user, $this->form(['status' => 'in_progress']));
         create_collaboration($user, $this->form(['service_id' => self::$advisory, 'title' => 'Finansijsko savetovanje', 'status' => 'completed']));
@@ -42,7 +42,7 @@ final class CollaborationsTest extends TestCase
 
     public function test_ugovorena_vrednost_se_cuva_tacno(): void
     {
-        $user = member();
+        $user = supervisor();
         $a = create_collaboration($user, $this->form(['title' => 'Tačan iznos', 'contract_value' => '1234567890,45', 'currency' => 'eur']));
         $k = get_collaboration(admin(), $a);
         $this->assertSame(['1234567890.45', 'EUR'], [$k['contract_value'], $k['currency']]);
@@ -57,7 +57,7 @@ final class CollaborationsTest extends TestCase
 
     public function test_promena_statusa_i_izmena_ostavljaju_trag(): void
     {
-        $user = member();
+        $user = supervisor();
         $id = create_collaboration($user, $this->form(['title' => 'Praćenje statusa']));
         set_collaboration_status($user, $id, 'negotiation');
         update_collaboration(admin(), $id, $this->form(['title' => 'Praćenje statusa', 'status' => 'contracted', 'contract_value' => '50000', 'responsible_user_id' => $user->user_id]));
@@ -66,14 +66,22 @@ final class CollaborationsTest extends TestCase
         // Iznos 50000 i 50000.00 su isti: ponovno čuvanje ne beleži izmenu vrednosti.
         update_collaboration(admin(), $id, $this->form(['title' => 'Praćenje statusa', 'status' => 'contracted', 'contract_value' => '50000.00', 'responsible_user_id' => $user->user_id]));
         $log = array_column(array_filter(list_audit(admin(), self::$client)['rows'], fn($r) => str_contains($r['summary'], 'Praćenje statusa')), 'summary');
-        foreach (['Kreirana saradnja „Praćenje statusa“', 'Status saradnje „Praćenje statusa“: Planirano → Pregovori', 'Status saradnje „Praćenje statusa“: Pregovori → Ugovoreno',
-            'Izmenjena saradnja „Praćenje statusa“: ugovorena vrednost, odgovorna osoba'] as $expected) {
+        foreach (['Kreiran projekat „Praćenje statusa“', 'Status projekta „Praćenje statusa“: Planirano → Pregovori', 'Status projekta „Praćenje statusa“: Pregovori → Ugovoreno',
+            'Izmenjen projekat „Praćenje statusa“: ugovorena vrednost, odgovorna osoba'] as $expected) {
             $this->assertContains($expected, $log);
         }
-        $this->assertCount(1, array_filter($log, fn($s) => str_starts_with($s, 'Izmenjena saradnja')));
-        $read_only = member(['can_create' => 0, 'can_edit' => 0]);
-        $this->assertSame('forbidden', outcome(fn() => set_collaboration_status($read_only, $id, 'cancelled')));
-        $this->assertSame('forbidden', outcome(fn() => create_collaboration($read_only, $this->form())));
+        $this->assertCount(1, array_filter($log, fn($s) => str_starts_with($s, 'Izmenjen projekat')));
+        $portal = portal_user(self::$client);
+        $this->assertSame('forbidden', outcome(fn() => set_collaboration_status($portal, $id, 'cancelled')));
+        $this->assertSame('forbidden', outcome(fn() => create_collaboration($portal, $this->form())));
+        // Korisnik ne vidi tuđe projekte i ne pravi projekte za tuđe klijente.
+        $user = member();
+        $this->assertSame('not_found', outcome(fn() => get_collaboration($user, $id)));
+        $this->assertSame('invalid', outcome(fn() => create_collaboration($user, $this->form())));
+        $mine = create_client($user, person());
+        $own = create_collaboration($user, $this->form(['client_id' => $mine, 'responsible_user_id' => 1]));
+        $this->assertSame($user->user_id, (int) get_collaboration(admin(), $own)['responsible_user_id']);
+        $this->assertSame([$own], array_map('intval', array_column(list_collaborations($user), 'id')));
         $other = create_client(admin(), person());
         $this->assertSame('invalid', outcome(fn() => update_collaboration(admin(), $id, $this->form(['client_id' => $other]))));
     }
@@ -104,7 +112,7 @@ final class CollaborationsTest extends TestCase
         $row = array_values(array_filter(list_services(), fn($s) => (int) $s['id'] === self::$bookkeeping))[0];
         $this->assertSame([0, count($existing)], [(int) $row['active'], (int) $row['collaborations']]);
         $k = $existing[0];
-        $this->assertSame('ok', outcome(fn() => update_collaboration(admin(), (int) $k['id'], $this->form(['title' => $k['title'], 'status' => 'completed']))));
+        $this->assertSame('ok', outcome(fn() => update_collaboration(admin(), (int) $k['id'], $this->form(['client_id' => (int) $k['client_id'], 'title' => $k['title'], 'status' => 'completed']))));
         set_service_active(admin(), self::$bookkeeping, true);
     }
 

@@ -2,15 +2,25 @@
 namespace CrmPlatforma;
 
 defined('ABSPATH') || exit;
-/** @var Ctx $ctx @var string $title @var string $content @var ?array $flash @var array $settings @var int $requests */
+/** @var Ctx $ctx @var string $title @var string $content @var ?array $flash @var array $settings @var int $requests @var ?array $portal */
 $route = trim((string) get_query_var('crm_route'), '/');
-$items = [
-    ['', __('Početna', 'crm-platforma'), true, 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z'],
+$home = 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z';
+$gear = 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z';
+$count = static fn(string $label, int $n) => $n ? "$label ($n)" : $label;
+$items = $ctx->is_client() ? [
+    ['', __('Pregled', 'crm-platforma'), true, $home],
+    ['zahtevi', $count(__('Dokumentacija', 'crm-platforma'), $portal['open_requests']), true, 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M12 18v-6M9 15l3-3 3 3'],
+    ['poruke', $count(__('Poruke', 'crm-platforma'), $portal['unread']), true, 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+    ['podesavanja', __('Moj nalog', 'crm-platforma'), true, $gear],
+] : [
+    ['', __('Početna', 'crm-platforma'), true, $home],
     ['klijenti', __('Klijenti', 'crm-platforma'), true, 'M16 20v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9.5 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M21 20v-1a4 4 0 0 0-3-3.87M16 4.13a4 4 0 0 1 0 7.75'],
-    ['saradnje', __('Saradnje', 'crm-platforma'), true, 'M4 7h16v12H4zM9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2'],
+    ['projekti', __('Projekti', 'crm-platforma'), true, 'M4 7h16v12H4zM9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2'],
+    ['zadaci', __('Zadaci', 'crm-platforma'), true, 'M9 11l3 3L22 4M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11'],
+    ['tim', __('Tim', 'crm-platforma'), $ctx->sees_all(), 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0'],
     ['izvestaji', __('Izveštaji', 'crm-platforma'), true, 'M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3'],
-    ['administracija', __('Administracija', 'crm-platforma') . ($requests ? " ($requests)" : ''), $ctx->is_admin(), 'M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z'],
-    ['podesavanja', __('Podešavanja', 'crm-platforma'), true, 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'],
+    ['administracija', $count(__('Administracija', 'crm-platforma'), $requests), $ctx->is_admin(), 'M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z'],
+    ['podesavanja', __('Podešavanja', 'crm-platforma'), true, $gear],
 ];
 $first = explode('/', $route)[0];
 $icon = static fn(string $d) => '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="' . a($d) . '"/></svg>';
