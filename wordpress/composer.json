@@ -1,0 +1,13 @@
+{
+    "name": "crm-platforma/wordpress-dev",
+    "description": "Razvojne zavisnosti za CRM WordPress plugin (WordPress jezgro i PHPUnit). Ne ulaze u plugin.",
+    "type": "project",
+    "license": "GPL-2.0-or-later",
+    "require-dev": {
+        "johnpbloch/wordpress-core": "6.8.3",
+        "phpunit/phpunit": "^11.5"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

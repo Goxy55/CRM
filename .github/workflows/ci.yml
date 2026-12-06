@@ -37,3 +37,51 @@ jobs:
           DATABASE_URL: postgresql://crm:crm@127.0.0.1:5432/crm_e2e
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+
+  wordpress:
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_USER: wp
+          MARIADB_PASSWORD: wp-local
+          MARIADB_DATABASE: wp_test
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      WP_DB_HOST: 127.0.0.1:3306
+    steps:
+      - uses: actions/checkout@v4
+      # Plugin podržava PHP 8.1: sintaksa se proverava na toj verziji.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.1"
+      - run: find wordpress/crm-platforma -name "*.php" -print0 | xargs -0 -n1 php -l
+      # PHPUnit 11 traži PHP 8.2 za same testove.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+          extensions: mysqli, mbstring, sodium, zip
+          tools: composer
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: |
+          mysql -h 127.0.0.1 -uroot -proot -e "CREATE DATABASE wp_e2e; GRANT ALL ON wp_e2e.* TO 'wp'@'%'; GRANT ALL ON wp_test.* TO 'wp'@'%';"
+      - run: composer install --no-interaction --no-progress
+        working-directory: wordpress
+      - run: wordpress/dev/setup.sh "$RUNNER_TEMP/wp-test" && wordpress/dev/setup.sh "$RUNNER_TEMP/wp-e2e"
+      - run: vendor/bin/phpunit
+        working-directory: wordpress
+        env:
+          WP_DIR: ${{ runner.temp }}/wp-test
+      - run: npm ci
+      - run: npm run build:wp-css && git diff --exit-code -- wordpress/crm-platforma/assets/crm.css
+      - run: npx playwright install --with-deps chromium
+      - run: npx tsx wordpress/e2e/smoke.ts
+        env:
+          WP_DIR: ${{ runner.temp }}/wp-e2e

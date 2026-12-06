@@ -8,3 +8,6 @@ node_modules/
 test-results/
 next-env.d.ts
 tsconfig.tsbuildinfo
+wordpress/vendor/
+wordpress/crm-platforma.zip
+.phpunit.cache/

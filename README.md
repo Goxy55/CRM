@@ -1,5 +1,8 @@
 # CRM platforma
 
+> **WordPress plugin:** CRM za jednu firmu, koji se instalira na njen WordPress sajt, nalazi se u [`wordpress/crm-platforma`](wordpress/crm-platforma). Uputstvo: [docs/WORDPRESS.md](docs/WORDPRESS.md). Plugin zamenjuje veb verziju opisanu ispod (Next.js, Render), koja ostaje u repozitorijumu do prelaska.
+
+
 Univerzalna CRM veb-aplikacija za više nezavisnih organizacija (multi-tenant): evidencija klijenata, saradnji, korisnika i osnovni izveštaji. Interfejs je na srpskom (latinica). Ovo je **Faza 1**.
 
 ## Šta aplikacija radi
